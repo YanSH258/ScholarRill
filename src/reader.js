@@ -1,4 +1,4 @@
-// The reader side panel: multi-turn Q&A, deep reading and a mind map, one conversation per attachment.
+// The floating reader: multi-turn Q&A, deep reading and a mind map, one conversation per attachment.
 const ReaderPanel=(()=>{
   const panels=new Map();
   const collapsed=new Set();
@@ -22,20 +22,19 @@ const ReaderPanel=(()=>{
     const item=readerItem(win);
     if(!item||panels.has(win))return;
     const m=paperCache.get("f:"+item.id);
-    if(!preference(win).active||!preference(win).expand)return;
-    const slot=findSlot(win,item);
-    if(slot)open(win,item,{slot,tab:m?.tab});
+    if(!preference(win).expand)return;
+    open(win,item,{tab:m?.tab});
   }
   const preferences=new WeakMap();
   function preference(win){
     if(preferences.has(win))return preferences.get(win);
-    const state={active:true,expand:true};
+    const state={active:true,expand:false};
     state.click=e=>{
       const path=e.composedPath();
       const button=path.find(n=>n.matches?.(".btn[data-pane]"));
       if(button&&readerItem(win)){
         state.active=button.dataset.pane===Metrics.section();
-        if(state.active){state.expand=true;state.tab=null;win.setTimeout(()=>follow(win),100);}
+        if(state.active){state.tab=null;win.setTimeout(()=>follow(win),100);}
         return;
       }
       if(readerItem(win)&&path.some(n=>n.closest?.("context-pane"))){
@@ -61,11 +60,6 @@ const ReaderPanel=(()=>{
       const fold=section.querySelector("collapsible-section");if(fold)fold.open=true;
       Promise.resolve(details.scrollToPane?.(Metrics.section(),"instant")).catch(()=>{});
       const slot=findSlot(win,item);
-      const hasLiveJob=!!paperCache.get("f:"+item.id)?.job;
-      if(slot&&(state.expand||hasLiveJob)){
-        if(!panels.has(win))open(win,item,{slot,tab:paperCache.get("f:"+item.id)?.tab});
-        slot.reading.open=true;
-      }
       if(slot&&attempt>=3)return;
     }
     if(attempt<16)win.setTimeout(()=>restore(win,item,state,tab,attempt+1),150);
@@ -75,7 +69,7 @@ const ReaderPanel=(()=>{
     if(button)button.hidden=!item;
     if(item)track(win,Zotero.Reader.getByTabID(win.Zotero_Tabs.selectedID));
     const state=panels.get(win);
-    if(state&&state.itemID!==item?.id&&(!state.slot.body.isConnected||item||state.slot.body.closest("context-pane")))close(win);
+    if(state&&state.itemID!==item?.id&&(item||state.reader))close(win);
     resume(win);
     const pref=preference(win),tab=win.Zotero_Tabs?.selectedID;
     if(pref.tab!==tab&&item){
@@ -87,7 +81,7 @@ const ReaderPanel=(()=>{
   function unmount(body){
     const slot=slots.get(body);if(!slot)return;
     slot.stop();slots.delete(body);
-    if(panels.get(slot.win)?.slot===slot)close(slot.win);
+
   }
   function clear(win){
     const pref=preferences.get(win);
@@ -114,7 +108,7 @@ const ReaderPanel=(()=>{
       const detail=h("details",{style:{borderTop:"1px solid var(--border)",minWidth:"0"}},summary);
       detail.open=open;ui.append(detail);return detail;
     };
-    const tr=section("划词翻译",true),reading=section("文献阅读",false);
+    const tr=section("划词翻译",true);
     const input=U.area({rows:3,"aria-label":"待翻译选文",placeholder:"选中 PDF 文字，按住 Alt 继续框选追加，或在此粘贴文字"});
     input.style.cssText="width:100%;min-height:66px;max-height:170px;resize:vertical";
     const bar=h("div",{class:"row tight",style:{margin:"7px 0",flexWrap:"wrap"}});
@@ -123,7 +117,7 @@ const ReaderPanel=(()=>{
     tr.append(input,bar,hint,result);
     let c=null,seq=0,source=item,timer;
     const stop=()=>{seq++;c?.abort();c=null;win.clearTimeout(timer);};
-    const slot={id:item.id,win,body,metrics,reading,tr,stop};
+    const slot={id:item.id,win,body,metrics,tr,stop};
     slots.set(body,slot);
     const attachment=()=>{
       const r=readerItem(win);
@@ -174,10 +168,7 @@ const ReaderPanel=(()=>{
     };
     const prev=drafts.get(ident());input.value=prev?.text||"";reset();
     if(prev?.result){result.textContent=result.dataset.output=prev.result;copy.disabled=save.disabled=false;}
-    reading.addEventListener("toggle",()=>{
-      if(panels.get(win)?.slot===slot){panels.get(win).memory.expanded=reading.open;preference(win).expand=reading.open;}
-      if(reading.open&&panels.get(win)?.slot!==slot&&body.isConnected&&findSlot(win,attachment())===slot)open(win,attachment(),{slot});
-    });
+    U.button(ui,"打开文献对话",()=>open(win,attachment()),"secondary","chat");
     win.setTimeout(()=>{if(slots.has(body))follow(win);},0);
     return metrics;
   }
@@ -204,7 +195,7 @@ const ReaderPanel=(()=>{
     const slot=findSlot(win,item);
     if(slot){fn(slot);return;}
     if(attempt<25)win.setTimeout(()=>{if(win.Zotero_Tabs?.selectedID===tab)reveal(win,item,fn,attempt+1);},100);
-    else Zotero.alert?.(win,"ScholarRill","请展开原生条目栏，在 SR 期刊指标下打开文献阅读。");
+    else Zotero.alert?.(win,"ScholarRill","请展开原生条目栏，在 SR 期刊指标下打开划词翻译。");
   }
   function track(win,reader){
     const state={alt:false,drag:false};
@@ -277,28 +268,52 @@ const ReaderPanel=(()=>{
     })().catch(()=>{m.readError=true;}).finally(()=>{m.loading=false;for(const fn of m.listeners)fn(false);});
   }
   function open(win,item,opts={}){
-    if(!opts.slot)return reveal(win,item,slot=>open(win,item,{...opts,slot}));
-    const slot=opts.slot;
     const current=panels.get(win);
-    if(current?.slot===slot&&current.itemID===item.id){
-      slot.reading.open=true;current.focus(opts);return;
-    }
+    if(current?.itemID===item.id){current.focus(opts);return;}
     const src=LR.source(item);
     close(win);collapsed.delete(win);
     const U=LRUI.for(win),{h,d}=U;
     const host=h("div",{id:"leafread-panel"});
     host.dataset.file=String(src.fileID||"");
-    slot.reading.open=true;slot.reading.append(host);
-    host.style.cssText="display:block;position:relative;min-width:0;height:clamp(390px,57vh,820px);overflow:hidden";
+    host.setAttribute("role","dialog");host.setAttribute("aria-label","ScholarRill 文献对话");
+    host.style.cssText="position:fixed;display:block;overflow:hidden;border-radius:15px;box-shadow:0 12px 48px #0003,0 0 0 1px #8884;z-index:2147482500";
+    (d.body||d.documentElement).append(host);
     const {root,ui}=LRTheme.attach(host);
-    ui.style.cssText="height:100%;min-height:0;display:flex;flex-direction:column";
-    const compact=h("style",{text:".sheet{padding:8px!important;display:flex;flex-direction:column}.topbar{padding:6px 2px!important}.seg button{padding:5px!important;min-width:0}.seg button svg{display:none}.foot{padding:7px 2px!important;flex-wrap:wrap}.node{white-space:normal}.stack{min-width:0}"});
-    root.append(compact);
+    ui.style.cssText="height:100%;min-height:0;background:var(--card);font-size:13px";
+    root.append(h("style",{text:'.papers:not([hidden]) + .sheet .sessions select{display:none}.papers[hidden] + .sheet .name{display:none}.sheet{min-width:0;display:flex;flex-direction:column;padding:12px 16px}.node{white-space:normal}.foot{flex-wrap:wrap;padding-right:24px}.papers{width:clamp(190px,23%,280px);background:var(--sidebar);border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:8px}.papers .btn{width:100%;display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:8px;line-height:1.45}.papers .current{background:var(--accent-soft);color:var(--accent);font-weight:600}.papers .btn span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.bubble{font-size:14px;line-height:1.7}'}));
+    const pref=preference(win);
+    const box=pref.box||={w:Math.min(1020,win.innerWidth*.76),h:Math.min(860,win.innerHeight*.82)};
+    const rail=h("aside",{class:"papers","aria-label":"文献与会话"});
+    const rowBody=h("div",{style:{display:"flex",flex:"1",minHeight:"0"}},rail);
+    const grip=h("div",{title:"拖动调整大小",style:{position:"absolute",zIndex:"10",bottom:"1px",right:"1px",width:"20px",height:"20px",cursor:"nwse-resize",background:"repeating-linear-gradient(135deg,transparent 0 3px,var(--text) 3px 4px)",clipPath:"polygon(100% 0,100% 100%,0 100%)"}});
+    function layout(){
+      const W=win.innerWidth,H=win.innerHeight,top=Math.min(76,H*.1);
+      const w=Math.min(W-12,box.full?W:Math.max(420,box.w)),height=Math.min(H-top-6,box.full?H:Math.max(400,box.h));
+      const x=box.full?6:Math.max(6,Math.min(box.x??(W-w)/2,W-w-6));
+      const y=box.full?top:Math.max(top,Math.min(box.y??(H-height)/2,H-height-6));
+      Object.assign(host.style,{left:x+"px",top:y+"px",width:w+"px",height:height+"px"});
+      grip.hidden=!!box.full;rail.hidden=!!box.hide||w<670;
+    }
+    function drag(node,size){
+      node.addEventListener("pointerdown",e=>{
+        if(box.full||e.button!==0||e.target.closest("button"))return;
+        const r=host.getBoundingClientRect();
+        node.setPointerCapture(e.pointerId);e.preventDefault();
+        node.onpointermove=v=>{
+          const dx=v.clientX-e.clientX,dy=v.clientY-e.clientY;
+          if(size)Object.assign(box,{x:r.x,y:r.y,w:Math.min(win.innerWidth-r.x-6,r.width+dx),h:Math.min(win.innerHeight-r.y-6,r.height+dy)});
+          else Object.assign(box,{x:r.x+dx,y:r.y+dy});
+          layout();
+        };
+        node.onlostpointercapture=()=>{node.onpointermove=null;};
+      });
+    }
+    drag(grip,true);win.addEventListener("resize",layout);layout();
     const key=keyOf(src),revision=[item.dateModified,item.version,src.title,Zotero.Items.get(src.id)?.dateModified].join("|");
     let memory=paperCache.get(key)||{};
     if(memory.revision!==revision){memory.revision=revision;memory.doc=null;}
     memory.expanded=true;
-    if(readerItem(win))Object.assign(preference(win),{active:true,expand:true});
+    if(readerItem(win))pref.expand=true;
     memory.parentID=src.id;
     memory.listeners ||= new Set();history(win,memory,src);
     memory.turns=memory.turns||[];memory.folded=memory.folded||new Set();memory.layout=memory.layout||Templates.active();memory.draft=memory.draft||"";
@@ -327,18 +342,18 @@ const ReaderPanel=(()=>{
     let doc=null,deepJob=null,dead=false,loadError="",deepProgress=null,progressCard=null;
     const dispose=()=>{
       dead=true;dismissCrop?.();memory.listeners.delete(refreshChat);if(draftTimer){win.clearTimeout(draftTimer);persist(memory);}
-      slot.reading.open=false;deepJob?.abort();host.remove();panels.delete(win);
+      win.removeEventListener("resize",layout);deepJob?.abort();host.remove();panels.delete(win);
     };
-    panels.set(win,{itemID:item.id,dispose,slot,memory,focus(next){
+    panels.set(win,{itemID:item.id,reader:!!readerItem(win),dispose,memory,focus(next){
       if(next.selection)memory.scope={...next.selection};
       setTab(next.tab==="map"?"map":"chat");
       if(tab==="chat")input.focus();
     }});
     const title=src.title;
-    const callWith=(c,route)=>async(turns,signal,live)=>{
+    const callWith=(c,route,onThinking)=>async(turns,signal,live)=>{
       const r=route||LR.model("chat");
       const timer=win.setTimeout(()=>{c.timedOut=true;c.abort();},90000);
-      try{return await LR.chat(r.profile,r.key,turns,signal??c.signal,live);}
+      try{return await LR.chat(r.profile,r.key,turns,signal??c.signal,live&&onThinking?{...live,thinking:onThinking}:live);}
       finally{win.clearTimeout(timer);}
     };
     const status=U.message();
@@ -452,33 +467,82 @@ const ReaderPanel=(()=>{
     const head=h("div",{class:"topbar",style:{display:"flex",flexDirection:"column",gap:"10px",flex:"none"}});
     const stats=h("span",{class:"small tertiary mono"},"正在读取…");
     const line=h("div",{class:"row tight"},h("span",{class:"semibold ellipsis grow",title},doc?.name||title),stats);
+    line.style.cssText="flex-wrap:nowrap;cursor:move;user-select:none";drag(line,false);
+    const side=U.button(null,"文献",()=>{box.hide=!box.hide;if(host.clientWidth<670){box.full=true;box.hide=false;}layout();syncSize();},"secondary sm");
+    line.prepend(side);
+    const zoom=U.button(line,"放大",()=>{box.full=!box.full;layout();syncSize();},"ghost sm");
+    function syncSize(){zoom.textContent=zoom.title=box.full?"还原":"放大";side.title="显示或隐藏文献和历史对话";}
+    syncSize();
     U.iconButton(line,"search","文献工作台",()=>openWorkbench(win));
     U.iconButton(line,"gear","偏好设置",()=>openWorkbench(win,{view:"prefs"}));
-    U.iconButton(line,"close","收起",()=>{memory.expanded=false;preference(win).expand=false;slot.reading.open=false;collapsed.add(win);close(win);});
+    U.iconButton(line,"close","收起",()=>{memory.expanded=false;preference(win).expand=false;collapsed.add(win);close(win);});
     const seg=U.seg(TABS,tab,setTab);
     seg.classList.add("wide");
     head.append(line,seg);
     ui.append(head);
     // ---- body
     const sheet=h("div",{class:"sheet",style:{paddingTop:"10px"}});
-    ui.append(sheet);
+    rowBody.append(sheet);ui.append(rowBody,grip);
     const views={};
     for(const k of ["chat","deep","map"]){views[k]=h("div",{hidden:k!==tab,style:{display:"flex",flexDirection:"column",flex:"1",minHeight:"0",overflowY:"hidden"}});sheet.append(views[k]);}
     // ===== chat: a stream of turns plus a composer with context tokens
     const flow=h("div",{style:{flex:"1",minHeight:"120px",overflowY:"auto",display:"flex",flexDirection:"column",gap:"12px",padding:"2px 2px 8px"}});
     const composer=h("div",{class:"card",style:{padding:"10px",display:"flex",flexDirection:"column",gap:"8px",flex:"none",position:"relative",marginTop:"10px"}});
-    const sessions=h("div",{class:"row tight",style:{flexWrap:"wrap",marginBottom:"6px"}});
+    const sessions=h("div",{class:"row tight sessions",style:{flexWrap:"wrap",marginBottom:"6px"}});
     views.chat.append(sessions,flow,composer);
+    const papers=h("div",{style:{overflowY:"auto",flex:"1"}}),threads=h("div",{style:{overflowY:"auto",flex:"1"}});
+    const search=h("input",{type:"search",class:"input",placeholder:"搜索文献","aria-label":"搜索对话文献"});
+    rail.append(h("h3",{},"文献"),search,papers,h("h3",{},"本篇历史对话"),threads);
+    const docs=new Map();
+    function include(file){
+      if(!file||docs.has(file.id))return;
+      try{docs.set(file.id,{file,name:LR.source(file).title||"未命名文献"});}catch{}
+    }
+    function drawPapers(){
+      papers.replaceChildren();
+      for(const {file,name} of docs.values()){
+        if(!name.toLowerCase().includes(search.value.trim().toLowerCase()))continue;
+        const b=U.button(papers,h("span",{},name),safe(async()=>{
+          if(file.id===item.id)return;
+          if(file.isPDFAttachment?.()){
+            await Zotero.Reader.open(file.id);
+            if(!dead)follow(win);
+          }else{
+            win.Zotero_Tabs.select("zotero-pane");open(win,file);
+          }
+        }),"ghost"+(file.id===item.id?" current":""));
+        b.title=name;b.dataset.paper=String(file.id);
+      }
+      if(!papers.childElementCount)papers.textContent="没有匹配的文献";
+    }
+    include(item);
+    for(const t of win.Zotero_Tabs?._tabs||[])if(t.type==="reader"){const id=Zotero.Reader.getByTabID(t.id)?.itemID||t.data?.itemID;if(id)include(Zotero.Items.get(id));}
+    search.addEventListener("input",drawPapers);drawPapers();
+    (async()=>{
+      if(!win.IOUtils?.getChildren||!Zotero.DataDirectory?.dir)return;
+      for(const path of await win.IOUtils.getChildren(Zotero.DataDirectory.dir)){
+        if(dead)return;
+        const match=/[\\/]scholarrill-chat-(\d+)-([A-Z0-9]+)\.json$/i.exec(path);
+        if(match)try{include(Zotero.Items.getByLibraryAndKey(Number(match[1]),match[2]));}catch{}
+      }
+      drawPapers();
+    })().catch(()=>{if(!dead)papers.append(h("div",{class:"muted"},"无法读取更多本地记录"));});
     function drawSessions(){
+      threads.replaceChildren();
       sessions.replaceChildren();
       if(memory.loading){sessions.textContent="读取本地对话…";return;}
       const list=U.select("历史对话",memory.chats.map(c=>[c.id,c.name||U.short(c.turns[0]?.q||"新对话",30)]),memory.current.id);
       list.style.cssText="flex:1;min-width:88px;width:0";list.disabled=!!memory.job;
-      sessions.append(list);
+      sessions.append(h("span",{class:"name grow semibold ellipsis"},list.selectedOptions[0]?.textContent||"新对话"),list);
       function change(c){
         memory.current.draft=input.value;
         selectChat(memory,c);input.value=memory.draft;mode="auto";expanded=false;pageSpec="";
         persist(memory);for(const fn of memory.listeners)fn(false);
+      }
+      for(const c of memory.chats){
+        const label=c.name||c.turns[0]?.q||"新对话";
+        const b=U.button(threads,h("span",{},label),()=>{if(!memory.job&&c!==memory.current)change(c);},"ghost"+(c===memory.current?" current":""));
+        b.title=label;b.disabled=!!memory.job;
       }
       list.addEventListener("change",()=>{if(!memory.job)change(memory.chats.find(c=>c.id===list.value));});
       const action=(label,fn)=>{const b=U.button(sessions,label,fn,"ghost xs");b.disabled=!!memory.job;};
@@ -583,6 +647,14 @@ const ReaderPanel=(()=>{
     const sendRow=h("div",{class:"row tight"},input,sendBtn);
     const quickMenu=h("div",{class:"card",hidden:"",style:{position:"absolute",bottom:"100%",left:"0",right:"0",marginBottom:"6px",padding:"6px",zIndex:"5",maxHeight:"220px",overflow:"auto",display:"flex",flexDirection:"column",gap:"2px"}});
     composer.append(tokens,sendRow,quickMenu);
+    const effortKey="extensions.leafread.readerEffort";
+    const efforts=()=>/deepseek/i.test(profiles().chat?.model||"")?
+      [["default","模型默认"],["none","关闭"],["low","低"],["high","高"],["max","最高"]]:
+      [["default","模型默认"],["none","关闭"],["low","低"],["medium","中"],["high","高"]];
+    function selectedEffort(){
+      const value=Services.prefs.getStringPref(effortKey,"default");
+      return efforts().find(([k])=>k===value)||efforts()[0];
+    }
     function renderTokens(){
       tokens.replaceChildren();
       if(fileID||doc?.id){
@@ -628,7 +700,12 @@ const ReaderPanel=(()=>{
           quickMenu.append(b);
         }
       });
-      tokens.append(slash);
+      const effort=U.select("思考强度",efforts(),selectedEffort()[0]);
+      effort.style.cssText="width:auto;max-width:112px;height:28px;padding:2px 6px;font-size:12px";
+      effort.title="仅影响文献问答。模型默认不发送额外参数，其他档位需要网关支持。";
+      effort.disabled=!!memory.job;
+      effort.addEventListener("change",()=>Services.prefs.setStringPref(effortKey,effort.value));
+      tokens.append(slash,h("label",{class:"row tight small muted",style:{marginLeft:"auto"}},"思考",effort));
     }
     async function send(text){
       const q=String(text||"").trim();
@@ -636,6 +713,8 @@ const ReaderPanel=(()=>{
       if(!doc&&!memory.crop&&(mode==="text"||(!fileID&&!loadError))){say(loadError||"正在提取文本，请稍候再发送。");return;}
       let route;
       try{route=LR.model("chat");}catch(e){say(e.message);return;}
+      const [effort,effortName]=selectedEffort();
+      const chatRoute={...route,profile:{...route.profile,readerEffort:effort}};
       const id=doc?.id||fileID;
       let kind=mode,spec=pageSpec;
       const reader=Zotero.Reader.getByTabID(win.Zotero_Tabs.selectedID);
@@ -682,9 +761,9 @@ const ReaderPanel=(()=>{
           if(kind==="all"&&!doc){progress("正在读取全文…");doc=memory.doc=await Paper.load(src);}
           const media=crop?{label:"局部截图 p."+crop.page,parts:[{type:"text",text:"仅提供 PDF 第 "+crop.page+" 页局部截图。"},{type:"image_url",image_url:{url:crop.url}}]}:kind==="text"?null:await Paper.mediaInput(win,id,kind,spec,c.signal,reader,progress);
           if(media&&reason)media.reason=reason+" · ";
-          return Paper.respond(doc||{id,pages:[]},memory.turns.slice(-21,-1),q,callWith(c,route),c.signal,scope||null,{
+          return Paper.respond(doc||{id,pages:[]},memory.turns.slice(-21,-1),q,callWith(c,chatRoute,()=>progress("正在思考…")),c.signal,scope||null,{
           media,pinFull:memory.pinFull,windowSize:route.profile.contextWindow,stream:route.profile.stream,onText,
-          onPlan:(label,cached)=>{turn.progress="正在等待模型回答…";notify(true);},
+          onPlan:()=>progress(route.profile.stream===false?"流式已关闭，等待完整回答…":"已发送，等待模型响应…"),
           onProgress:msg=>{turn.progress=msg;notify(true);}
         });
         };
@@ -695,6 +774,7 @@ const ReaderPanel=(()=>{
           reason="原件发送失败 "+e.message.split(" ·")[0];kind="all";
           result=await run();
         }
+        if(effort!=="default")result.label+=" · 请求思考强度："+effortName;
         Object.assign(turn,result);
 
       }catch(e){

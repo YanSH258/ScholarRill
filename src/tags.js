@@ -62,26 +62,75 @@ const Tags=(()=>{
   }
   function saveUndo(entry){Services.prefs.setStringPref(undoPref,JSON.stringify(entry||[]));}
   function lastUndo(){try{const v=JSON.parse(Services.prefs.getStringPref(undoPref,"[]"));return Array.isArray(v)?v:[];}catch{return [];}}
-  async function apply(plans){
+  // saveTx normally waits for every notifier observer after commit. Collect
+  // only committed events, then let Zotero dispatch them outside the write UI.
+  async function withNotifications(work,onRefresh){
+    const queues=[];
+    const save=async item=>{
+      const notifier=Zotero.Notifier;
+      if(!notifier?.Queue||!notifier.commit)return item.saveTx();
+      const queue=new notifier.Queue();
+      await item.saveTx({notifierQueue:queue});
+      if(queue.size)queues.push(queue);
+    };
+    try{return await work(save);}
+    finally{
+      if(queues.length){
+        const refresh=Promise.resolve().then(()=>Zotero.Notifier.commit(queues)).then(()=>true,()=>false);
+        onRefresh?.(refresh);
+      }
+    }
+  }
+  function hasTags(item){
+    // Fail closed for unreadable metadata: never send a possibly tagged paper.
+    const tags=item.getTags();
+    if(!Array.isArray(tags))throw Error("无法读取文献标签，请刷新文库");
+    return tags.length>0;
+  }
+  function apply(plans,onRefresh,options={}){
+    return withNotifications(save=>append(plans,save,options),onRefresh);
+  }
+  async function append(plans,save,options){
     const changed=[];
     for(const p of plans){
+      if(options.signal?.aborted)break;
       if(!p.added.length||p.item.deleted)continue;
-      for(const tag of p.added)p.item.addTag(tag);
-      await p.item.saveTx();
-      changed.push({itemID:p.item.id,tags:[...p.added]});
+      if(options.skipTagged&&hasTags(p.item)){p.skipped=true;continue;}
+      if(p.item.isEditable?.()===false)throw Error("文献只读，无法追加标签");
+      // Recheck tags that may have been added while the preview was open.
+      const added=plan(p.item,p.added).added;
+      if(!added.length)continue;
+      const applied=[];
+      try{
+        for(const tag of added)if(p.item.addTag(tag)!==false)applied.push(tag);
+        if(!applied.length)continue;
+        await save(p.item);
+      }catch(e){
+        for(const tag of applied)p.item.removeTag(tag);
+        throw e;
+      }
+      changed.push({itemID:p.item.id,tags:applied});
+      const history=options.history||[];
+      if(options.history)history.push(changed[changed.length-1]);
+      // Keep the old preference format, with a bounded undo window for large libraries.
+      if(history.length>1000)history.splice(0,history.length-1000);
+      saveUndo(options.history?history:changed);
     }
-    saveUndo(changed);return changed;
+    return changed;
   }
-  async function undo(){
+  function undo(onRefresh){
+    return withNotifications(removeAdded,onRefresh);
+  }
+  async function removeAdded(save){
     const entry=lastUndo(),done=[];
     for(const rec of entry){
       const item=Zotero.Items.get(rec.itemID);
       if(!item||item.deleted)continue;
       let changed=false;
       for(const tag of rec.tags||[])if(existing(item).some(t=>key(t)===key(tag))){item.removeTag(tag);changed=true;}
-      if(changed){await item.saveTx();done.push(rec.itemID);}
+      if(changed){await save(item);done.push(rec.itemID);}
     }
     saveUndo([]);return done;
   }
-  return {lines,clean,vocab,setVocab,generate,plan,apply,undo,lastUndo,norm,key,defaults};
+  return {hasTags,lines,clean,vocab,setVocab,generate,plan,apply,undo,lastUndo,norm,key,defaults};
 })();

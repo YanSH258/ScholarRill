@@ -88,7 +88,7 @@ const MCP=(()=>{
     if(!req||req.jsonrpc!=="2.0"||typeof req.method!=="string")return [400,"application/json",JSON.stringify(error(req?.id,-32600,"Invalid Request"))];
     const {id,method,params}=req;
     try{
-      if(method==="initialize")return [200,"application/json",JSON.stringify(rpc(id,{protocolVersion:"2024-11-05",capabilities:{tools:{}},serverInfo:{name:"scholarrill",version:"1.0.0"}}))];
+      if(method==="initialize")return [200,"application/json",JSON.stringify(rpc(id,{protocolVersion:"2024-11-05",capabilities:{tools:{}},serverInfo:{name:"scholarrill",version:"1.1.0"}}))];
       if(method==="notifications/initialized")return [200,"application/json",""];
       if(method==="ping")return [200,"application/json",JSON.stringify(rpc(id,{}))];
       if(method==="tools/list")return [200,"application/json",JSON.stringify(rpc(id,{tools}))];

@@ -78,7 +78,7 @@ const Mindmap=(()=>{
         const top=y;
         r.x=xTopic;r.top=top+(r.h-hT)/2;
         let ly=top+Math.max(0,(r.h-block)/2);
-        r.leaves.forEach((l,i)=>{
+        if(r.open)r.leaves.forEach((l,i)=>{
           l.x=xLeaf;l.top=ly;
           links.push([xTopic+r.w,top+(r.h-hT)/2+hT/2,xLeaf,ly+hs[i]/2]);
           ly+=hs[i]+VGAP;

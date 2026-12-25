@@ -20,9 +20,11 @@ async function srTestHost(){
    try{
     await Zotero.Reader.open(again);await wait(3500);
     const slot=[...d.querySelectorAll(".sr-native")].find(el=>el.closest("item-details")?.tabID===win.Zotero_Tabs.selectedID);
-    const chat=slot?.shadowRoot.querySelector("#leafread-panel")?.shadowRoot;
+    if(d.getElementById("leafread-panel"))throw Error("unexpected auto-open");
+    slot.shadowRoot.querySelector("button[title='打开文献对话']").click();await wait(800);
+    const chat=d.getElementById("leafread-panel")?.shadowRoot;
     if(!chat?.querySelector(".bubble.bot .cite")||chat.querySelector("[aria-label='历史对话']").options.length!==2||!chat.host.offsetWidth)throw Error("history or visible panel missing");
-    await Zotero.File.putContentsAsync(dir+"\\restore.txt","PASS process restart, automatic panel and two conversations");
+    await Zotero.File.putContentsAsync(dir+"\\restore.txt","PASS process restart, floating chat and two conversations");
    }catch(e){await Zotero.File.putContentsAsync(dir+"\\restore.txt","FAIL "+e.message);}
    win.close();return;
   }
@@ -36,7 +38,7 @@ async function srTestHost(){
   const host=[...d.querySelectorAll(".sr-native")].find(el=>el.closest("item-details")?.tabID===tab);
   await report("native "+d.querySelectorAll(".sr-native").length+" active "+!!host);
   if(!host)return;
-  const root=host.shadowRoot,panel=root.querySelector("#leafread-panel")?.shadowRoot;
+  const root=host.shadowRoot,panel=d.getElementById("leafread-panel")?.shadowRoot;
   await report("pane "+root.textContent.slice(-145));
   if(!panel)return;
   const press=(r,text)=>{const b=[...r.querySelectorAll("button")].find(b=>b.textContent.trim()===text&&!b.disabled);if(!b)throw Error("missing "+text);b.click();};
@@ -122,10 +124,10 @@ async function srTestHost(){
   await check("native folding",async()=>{
    const detail=root.querySelector("details");detail.open=false;await wait(100);ok(!root.querySelector("textarea").offsetWidth,"closed "+root.querySelector("textarea").offsetWidth);
    detail.open=true;await wait(100);ok(root.querySelector("textarea").offsetWidth,"open");
-   ok(!d.querySelector("#browser > #leafread-panel"),"duplicate");
-   const reading=root.querySelectorAll("details")[1];
-   reading.open=false;await wait(120);ok(!panel.host.offsetWidth,"reading collapse");
-   reading.open=true;await wait(200);ok(panel.host.offsetWidth,"reading expand");
+   ok(!root.querySelector("#leafread-panel")&&panel.host.offsetWidth>Math.min(500,win.innerWidth*.6),"floating width");
+   press(panel,"放大");await wait(100);ok(panel.host.offsetWidth>=win.innerWidth-18,"maximize");
+   press(panel,"还原");await wait(100);
+   ok(panel.querySelector(".papers .current"),"paper list");
   });
   await check("template preview",async()=>{
    const m=d.createElementNS("http://www.w3.org/1999/xhtml","div");d.documentElement.append(m);
@@ -173,7 +175,7 @@ async function srTestHost(){
    const saved=JSON.parse(await win.IOUtils.readUTF8(win.PathUtils.join(Zotero.DataDirectory.dir,"scholarrill-chat-"+pdf.libraryID+"-"+pdf.key+".json")));
    ok(saved.active===original&&saved.chats.length===2&&!JSON.stringify(saved).includes("base64,"),"history");
    ReaderPanel.close(win);paperCache.clear();ReaderPanel.open(win,pdf);await wait(800);
-   const restored=root.querySelector("#leafread-panel").shadowRoot;
+   const restored=d.getElementById("leafread-panel").shadowRoot;
    ok(restored.querySelector(".bubble.bot .cite")&&restored.querySelector("[aria-label='历史对话']").options.length===2,"not restored");
   });
   await check("two real PDF tabs, parallel replies, return during stream, draft and completed answer",async()=>{
@@ -181,7 +183,7 @@ async function srTestHost(){
    const pdfB=await Zotero.Attachments.importFromFile({file:dir+"\\sample.pdf",parentItemID:b.id});
    await Zotero.Reader.open(pdfB.id);await wait(1600);
    const tabB=win.Zotero_Tabs.selectedID;
-   const view=t=>[...d.querySelectorAll(".sr-native")].find(el=>el.closest("item-details")?.tabID===t)?.shadowRoot.querySelector("#leafread-panel")?.shadowRoot;
+   const view=t=>win.Zotero_Tabs.selectedID===t?d.getElementById("leafread-panel")?.shadowRoot:null;
    const send=(t,msg)=>{
      const v=view(t);ok(v,"missing reader "+msg);
      const input=v.querySelector("textarea[aria-label='向这篇文献提问']");
@@ -191,7 +193,8 @@ async function srTestHost(){
    ok(view(tabB),"SR not restored on first visit");
    const box=view(tabB).host.getBoundingClientRect();
    ok(box.width>0&&box.top<win.innerHeight&&box.bottom>0,"SR offscreen "+box.top);
-   win.Zotero_Tabs.select(tab);await wait(650);
+   const jump=view(tabB).querySelector('[data-paper="'+pdf.id+'"]');ok(jump,"first paper missing");jump.click();await wait(900);
+   ok(win.Zotero_Tabs.selectedID===tab,"paper list did not switch PDF");
    await wait(350);
    send(tab,"background A");await wait(160);
    win.Zotero_Tabs.select(tabB);await wait(600);
@@ -245,18 +248,17 @@ async function srTestHost(){
    ok(await win.IOUtils.exists(win.PathUtils.join(Zotero.DataDirectory.dir,"scholarrill-watch-v2.json")),"watch v2 file missing");
    ok(await win.IOUtils.exists(win.PathUtils.join(Zotero.DataDirectory.dir,"scholarrill-digest-cache.json")),"digest cache file missing");
   });
-  await check("manual reader fold persists across tab switch and crop Escape cancels cleanly",async()=>{
+  await check("manual float close persists across tab switch and crop Escape cancels cleanly",async()=>{
    win.Zotero_Tabs.select(tab);await wait(500);
    const hostA=[...d.querySelectorAll(".sr-native")].find(el=>el.closest("item-details")?.tabID===tab);
-   const readingA=hostA.shadowRoot.querySelectorAll("details")[1];
-   readingA.open=false;await wait(150);
+   d.getElementById("leafread-panel").shadowRoot.querySelector("[aria-label='收起']").click();await wait(150);
    const otherTab=win.Zotero_Tabs._tabs.find(t=>t.type==="reader"&&t.id!==tab)?.id;
    ok(otherTab,"second reader tab missing");
    win.Zotero_Tabs.select(otherTab);await wait(500);
    win.Zotero_Tabs.select(tab);await wait(550);
-   ok(!readingA.open,"manual fold was forcibly reopened across tab switch");
-   readingA.open=true;await wait(200);
-   const pA=hostA.shadowRoot.querySelector("#leafread-panel").shadowRoot;
+   ok(!d.getElementById("leafread-panel"),"closed chat reopened");
+   press(hostA.shadowRoot,"打开文献对话");await wait(200);
+   const pA=d.getElementById("leafread-panel").shadowRoot;
    press(pA,"截图");await wait(900);
    const dlg=d.querySelector(".sr-crop");ok(dlg,"crop dialog did not open");
    win.dispatchEvent(new win.KeyboardEvent("keydown",{key:"Escape"}));await wait(100);

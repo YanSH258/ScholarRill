@@ -52,7 +52,7 @@ const LR = (() => {
   async function readStream(res,key,signal,live){
     const reader=res.body.getReader(),Decoder=globalThis.TextDecoder||Zotero.getMainWindow().TextDecoder;
     const decoder=new Decoder(),parts=[];
-    let raw="",out="",done=false,finished=false;
+    let raw="",out="",done=false,finished=false,thinking=false;
     const event=()=>{
       const payload=parts.join("\n").trim();parts.length=0;
       if(!payload)return;
@@ -62,6 +62,9 @@ const LR = (() => {
       if(obj.error)throw Error("服务在输出过程中返回错误");
       live.usage?.(obj.usage);
       const choice=obj.choices?.[0],chunk=choice?.delta?.content??choice?.message?.content;
+      if(!thinking&&!out&&!chunk&&(choice?.delta?.reasoning_content||choice?.delta?.reasoning)){
+        thinking=true;live.thinking?.();
+      }
       if(choice?.finish_reason==="length")throw Error("回答达到模型长度上限，请缩短问题或使用快速问答");
       if(choice?.finish_reason)finished=true;
       if(typeof chunk==="string"&&chunk){
@@ -94,25 +97,37 @@ const LR = (() => {
     if(!key&&config.remember)throw Error("未读取到已保存的密钥，请从 SR 重新打开工作台或检查凭据管理器。未发送请求。");
     const headers = {"Content-Type":"application/json"};
     if (key) headers.Authorization = "Bearer " + key;
+    const body={model,messages:turns,stream:!!live};
+    const effort=config.readerEffort;
+    if(["none","low","medium","high","max"].includes(effort)){
+      if(/deepseek/i.test(model)){
+        body.thinking={type:effort==="none"?"disabled":"enabled"};
+        if(effort!=="none")body.reasoning_effort=effort;
+      }else body.reasoning_effort=effort;
+    }
     let res;
     try {
       res = await fetch(base+"/chat/completions", {
-        method:"POST", headers, body:JSON.stringify({model,messages:turns,stream:!!live}),
+        method:"POST", headers, body:JSON.stringify(body),
         signal, credentials:"omit", redirect:"error", cache:"no-store", referrerPolicy:"no-referrer"
       });
     } catch { throw Error("无法连接，请检查网络、地址和证书"); }
     const reasons = {400:"请求参数不兼容",401:key?"网关拒绝了已携带的密钥，请核对服务地址和密钥":"请求未携带密钥，请检查对话服务设置",403:"服务拒绝访问",
       404:"地址或模型不存在",429:"请求受限或额度不足"};
-    if(live&&[400,422].includes(res.status)){
+    if((live||body.thinking||body.reasoning_effort)&&[400,422].includes(res.status)){
       const error=await res.json().catch(()=>null);
       const msg=String(error?.error?.message||error?.message||"");
-      if(/stream/i.test(msg)&&/unsupported|not support|not allowed|disabled|不支持|unknown parameter/i.test(msg)){
+      if((body.thinking||body.reasoning_effort)&&/reasoning[_ .-]?effort|thinking|推理强度|思考模式/i.test(msg+" "+(error?.error?.param||""))){
+        throw Error("服务拒绝当前思考设置，请选择「模型默认」再发送。");
+      }
+      if(live&&/stream/i.test(msg)&&/unsupported|not support|not allowed|disabled|不支持|unknown parameter/i.test(msg)){
         live.fallback?.();
         return chat(config,key,turns,signal);
       }
     }
     if (!res.ok) throw Error("HTTP "+res.status+" · "+(reasons[res.status] || "服务请求失败"));
     if(live&&res.body?.getReader&&/event-stream|octet-stream/i.test(res.headers?.get("content-type")||""))return readStream(res,key,signal,live);
+    if(live)live.fallback?.();
     let json;
     try { json = await res.json(); } catch { throw Error("服务未返回有效 JSON"); }
     live?.usage?.(json?.usage);

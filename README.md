@@ -2,7 +2,7 @@
 
 面向 **Zotero 10** 的独立科研文献阅读、检索、追踪与写作插件。采用原生 Apple 风格界面（自动跟随深浅外观），所有模型请求均直连用户自行配置的 OpenAI 兼容端点；无外部后台进程、无遥测，不捆绑第三方插件源码或受限期刊数据库。
 
-- **当前正式版本**：`1.0.0`（变更记录与验收摘要见 [CHANGELOG.md](CHANGELOG.md)）
+- **当前正式版本**：`1.1.0`（变更记录与验收摘要见 [CHANGELOG.md](CHANGELOG.md)）
 - **仓库与发布**：[GitHub Releases](https://github.com/YanSH258/ScholarRill/releases)（支持 Zotero 通过 `update.json` 自动检测更新）
 - **协作者与 AI 开发规范**：[AGENTS.md](AGENTS.md)
 
@@ -10,8 +10,10 @@
 
 ## 核心功能
 
-### 1. AI 文献阅读（原生阅读器右侧栏）
+### 1. AI 文献阅读（对话浮窗与侧栏翻译）
 - **划词翻译**：PDF 选区菜单提供「SR 翻译」「追加 · Alt」「浮窗」「加入对话」。支持按住 `Alt` 多次框选追加、自定义术语表与可选语境；可独立配置大语言模型、小牛翻译或本地 LibreTranslate（`/translate`），默认不开启自动发送。
+- **文献对话浮窗**：在阅读器点击 SR 或在划词翻译下方点击「打开文献对话」。拖动标题栏移动，拖动右下角调整大小。左侧可搜索已打开或有本地历史的文献，切换论文及本篇历史对话。浮窗在 Zotero 主窗口内显示。
+- **思考强度**：在输入框上方选择档位。默认沿用模型设置，DeepSeek 可请求关闭、低、高或最高。选择会在本机保留，仅影响文献问答。网关需支持对应参数，收到推理信号后才显示思考状态，不保存推理内容。
 - **单篇文献对话**：按附件隔离会话、多会话新建/改名/删除与草稿持久化（`<DataDir>/scholarrill-chat-<库ID>-<附件key>.json`，原子写入，不存截图或 PDF）。支持流式 SSE 输出、首轮优先全文、后续按需 BM25 检索定位、手动锁定全文、自动图文/指定图表页/PDF 原件（≤25 MiB）/局部截图框选发送，以及可核实页码的临时原文高亮跳转（约 9 秒）。
 - **AI 精读与思维导图**：按研究问题、方法、关键参数、主要结果、局限、创新点等维度提取带页码和原句的要点，支持手动编辑与多版式切换（切换不重复调用模型）。本地 HTML/SVG 绘制可折叠思维导图，支持节点回跳 PDF 以及导出 SVG、Markdown 或 Zotero 子笔记/关联笔记。
 
@@ -28,7 +30,7 @@
 
 ### 4. 文库管理、模板与只读 MCP
 - **期刊指标列**：主文库提供「中科院 / JCR / IF」三列懒加载显示与条目详情检查器，读取用户本机 `<DataDir>/LeafRead/journals.sqlite`，支持 CSV 预览导入与事务化更新，不随 XPI 捆绑数据库。
-- **AI 分类标签**：支持规范词表与同义词归并（如 `HAP = hydroxyapatite, 羟基磷灰石`），预览勾选后仅追加、不删除手工标签，支持撤销上次批量应用。
+- **AI 分类标签**：支持规范词表与同义词归并（如 `HAP = hydroxyapatite, 羟基磷灰石`），预览勾选后仅追加、不删除手工标签，支持撤销上次批量应用（最近 1000 篇）。右键分类选择「批量分类标签」，默认跳过已有手动或自动标签的文献，可包含子分类。每批 20 篇，最多同时请求 2 篇。默认仅预览，勾选「本次生成后自动应用」才会逐批写入。中途停止保留已写入结果。
 - **提示词与笔记模板**：集中管理各任务提示词、快捷提问、术语表、译文语言与自定义精读笔记版式（仅做 `{{变量}}` 替换，缺失变量在请求前报错）；支持批量导出 Markdown 笔记及内嵌图片相对路径，导出模板 JSON 不含任何密钥。
 - **只读 MCP 端点**：注册在 Zotero loopback 服务 `/scholarrill/mcp`（兼容旧路径 `/leafread/mcp`），使用 Bearer 令牌鉴权（存入 Zotero 登录管理器）。仅提供只读工具：`scholarrill_health`、`scholarrill_search`、`scholarrill_get`、`scholarrill_fulltext`、`scholarrill_metrics`、`scholarrill_collections`、`scholarrill_unread`。无写库、删条目或脚本执行能力。
 
@@ -36,7 +38,7 @@
 
 ## 安装与配置
 
-1. 前往 [Releases](https://github.com/YanSH258/ScholarRill/releases/latest) 下载 `ScholarRill-1.0.0.xpi`。
+1. 前往 [Releases](https://github.com/YanSH258/ScholarRill/releases/latest) 下载 `ScholarRill-1.1.0.xpi`。
 2. 在 Zotero 10 中打开 **工具 → 插件**，点击右上角齿轮选择 **从文件安装附加组件**，选中下载的 `.xpi` 并重启 Zotero。
 3. 点击文库搜索框左侧的 **SR** 按钮打开「ScholarRill · 文献工作台」，进入 **偏好设置**：
    - 填写 OpenAI 兼容对话服务的 API 根地址、模型 ID 与密钥（远程须 HTTPS，本机 HTTP 直接支持，内网 IPv4 需显式确认）。

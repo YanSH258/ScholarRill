@@ -1391,10 +1391,30 @@ const Workbench=(()=>{
       return p;
     }
     // ================= AI classification tags
+    let tagActivity=null;
     function renderTags(extra){
-      const p=page("tags","AI 分类标签","模型根据题名与摘要提议标签；先预览，再只追加不删除。应用后可撤销上次。");
-      const {say}=pages.tags;
-      const scope=U.select("处理范围",[["selected","文库中选中的条目"],["all","我的文库（最多 20 篇）"],...targets.filter(t=>t[0]).map(([id,name])=>["c:"+id,name])]);
+      const p=page("tags","AI 分类标签","每批 20 篇，自动继续下一批。模型读取标题和摘要，默认只预览。");
+      const notice=U.message();
+      const say=t=>{notice.textContent=t||"";notice.hidden=!t;};
+      const refreshNotice=U.message();
+      refreshNotice.hidden=true;
+      let refreshID=0;
+      function trackRefresh(task){
+        const id=++refreshID;
+        refreshNotice.hidden=true;
+        const timer=win.setTimeout(()=>{
+          if(id!==refreshID||!p.isConnected)return;
+          refreshNotice.textContent="Zotero 列表刷新较慢，已保存的标签无需重复提交。";
+          refreshNotice.hidden=false;
+        },2000);
+        task.then(ok=>{
+          win.clearTimeout(timer);
+          if(id!==refreshID||!p.isConnected)return;
+          refreshNotice.hidden=ok;
+          if(!ok)refreshNotice.textContent="Zotero 刷新通知失败，请重新打开条目核对标签。";
+        });
+      }
+      const scope=U.select("处理范围",[["selected","文库中选中的条目"],["all","我的文库（自动分批）"],...targets.filter(t=>t[0]).map(([id,name])=>["c:"+id,name])]);
       if(extra.collection)scope.value="c:"+extra.collection;
       if(extra.single){scope.replaceChildren(h("option",{value:"single"},"当前条目 · "+extra.single.getField("title")));scope.disabled=true;}
       const vocabArea=U.area({placeholder:"每行一个规范标签，或用逗号分隔","aria-label":"分类标签词表",rows:5});
@@ -1403,28 +1423,95 @@ const Workbench=(()=>{
       const preview=U.button(null,"预览标签",run,"primary","sparkle");
       const applyBtn=U.button(null,"应用新增标签",apply,"primary","tag");applyBtn.disabled=true;
       const undoBtn=U.button(null,"撤销上次",undo,"secondary");undoBtn.disabled=!Tags.lastUndo().length;
+      const stop=U.button(null,"停止生成",()=>tagActivity?.abort(),"secondary");
+      const batchSize=20;
+      const folder=()=>scope.value.startsWith("c:");
+      const skip=U.flip("跳过已有标签的文献",folder()||scope.value==="all",resetScope,"包括手动标签与 Zotero 自动标签，跳过的文献不调用模型");
+      const skipBox=skip.querySelector("input");
+      const recursive=U.flip("包含子分类",false,resetScope,"同一文献在多个分类中只处理一次");
+      const children=recursive.querySelector("input");recursive.hidden=!folder();
+      const auto=U.flip("本次生成后自动应用",false,on=>{
+        preview.textContent=on?"生成并应用":"预览标签";
+      },"每批全部成功后追加，开始前确认一次。已保存的批次不会随停止而回滚。");
+      const toggle=auto.querySelector("input");
+      const bar=h("progress",{max:1,value:0,style:{width:"100%",height:"8px",accentColor:"var(--accent)"}});
+      const progress=h("div",{class:"small muted",role:"status"});
+      const meter=h("div",{class:"stack",hidden:true,style:{gap:"4px"}},bar,progress);
       const form=h("div",{class:"card",style:{padding:"14px",display:"flex",flexDirection:"column",gap:"10px"}},
         h("div",{class:"row"},h("span",{class:"small muted"},"处理范围"),scope),
+        h("div",{class:"row",style:{flexWrap:"wrap"}},skip,recursive),
         h("div",{class:"small muted"},"每行一个规范词，可指定同义词。例：HAP = hydroxyapatite, 羟基磷灰石。模型返回后在本地归并。"),
-        vocabArea,h("div",{class:"row"},saveVocab,preview,applyBtn,undoBtn));
+        vocabArea,h("div",{class:"row",style:{flexWrap:"wrap"}},saveVocab,auto),
+        h("div",{class:"row",style:{flexWrap:"wrap"}},preview,stop,applyBtn,undoBtn),meter,notice,refreshNotice);
       const list=h("div",{class:"stack"});
-      p.append(form,list);
-      let plans=[];
+      const pager=h("div",{class:"row between",hidden:true});
+      const prev=U.button(pager,"上一批",()=>{pageIndex--;followBatch=false;draw();},"secondary xs");
+      const pageInfo=h("span",{class:"small muted"});pager.append(pageInfo);
+      const next=U.button(pager,"下一批",()=>{pageIndex++;followBatch=false;draw();},"secondary xs");
+      U.button(pager,"跟随进度",()=>{followBatch=true;pageIndex=currentBatch;draw();},"ghost xs");
+      p.append(form,pager,list);
+      let plans=[],running=false,writing=false,settled,pageIndex=0,currentBatch=0,followBatch=true;
+      function resetScope(){
+        plans=[];pageIndex=currentBatch=0;followBatch=true;meter.hidden=true;say("");draw();
+      }
       if(extra.single)win.setTimeout(()=>{if(p.isConnected)run();},0);
       async function items(){
         const v=scope.value;
         if(v==="single")return extra.single.deleted?[]:[extra.single];
-        if(v==="selected")return win.ZoteroPane.getSelectedItems().filter(x=>x.isRegularItem()&&!x.deleted);
+        if(v==="selected"){
+          // ZoteroPane.getSelectedItems() follows the active tab. A plugin
+          // tab has no selection, but the library tree keeps the selected rows.
+          const pane=win.ZoteroPane;
+          const picked=pane.itemsView?.getSelectedItems?.()??pane.getSelectedItems();
+          const unique=new Map();
+          for(let item of picked){
+            if(item?.isPDFAttachment?.()&&item.parentID)item=Zotero.Items.get(item.parentID);
+            if(item?.isRegularItem()&&!item.deleted)unique.set(item.id,item);
+          }
+          return [...unique.values()];
+        }
         if(v==="all")return (await Zotero.Items.getAll(libraryID,true,false)).filter(x=>x.isRegularItem()&&!x.deleted);
-        const c=Zotero.Collections.get(Number(v.slice(2)));
-        return c?(await c.getChildItems()).filter(x=>x.isRegularItem()&&!x.deleted):[];
+        const pending=[Zotero.Collections.get(Number(v.slice(2)))],seen=new Set(),unique=new Map();
+        while(pending.length){
+          const c=pending.pop();
+          if(!c||c.deleted||seen.has(c.id))continue;
+          seen.add(c.id);
+          for(const item of await c.getChildItems()){
+            if(item.isRegularItem()&&!item.deleted)unique.set(item.id,item);
+          }
+          if(children.checked)pending.push(...await c.getChildCollections());
+        }
+        return [...unique.values()];
       }
+      function buttons(){
+        const busy=running||writing;
+        stop.hidden=!running;preview.disabled=toggle.disabled=saveVocab.disabled=vocabArea.disabled=busy;
+        skipBox.disabled=children.disabled=busy;
+        scope.disabled=busy||!!extra.single;
+        applyBtn.disabled=writing||!plans.some(p=>p.added.length);
+        applyBtn.textContent=running?"应用已生成标签":"应用新增标签";
+        undoBtn.disabled=busy||!Tags.lastUndo().length;
+      }
+      scope.addEventListener("change",()=>{
+        skipBox.checked=folder()||scope.value==="all";recursive.hidden=!folder();children.checked=false;
+        resetScope();
+      });
       function draw(){
-        list.replaceChildren();applyBtn.disabled=!plans.some(p=>p.added.length);undoBtn.disabled=!Tags.lastUndo().length;
-        if(!plans.length){list.append(h("p",{class:"small muted"},"尚未预览。默认处理文库中选中的条目，也可以选择整个文库或某个分类。"));return;}
-        for(const plan of plans){
+        list.replaceChildren();buttons();
+        const pagesCount=Math.ceil(plans.length/batchSize);
+        pager.hidden=pagesCount<2;
+        pageIndex=Math.max(0,Math.min(pageIndex,pagesCount-1));
+        pageInfo.textContent="第 "+(pageIndex+1)+" / "+pagesCount+" 批";
+        prev.disabled=pageIndex===0;next.disabled=pageIndex>=pagesCount-1;
+        if(!plans.length){list.append(h("p",{class:"small muted"},running?"正在准备预览…":"选择文献后点击预览标签，结果会逐篇显示在这里。"));return;}
+        for(const plan of plans.slice(pageIndex*batchSize,(pageIndex+1)*batchSize)){
           const card=h("article",{class:"card paper"});
           card.append(h("h3",{class:"wrap"},plan.item.getField("title")||"未命名条目"));
+          if(plan.status){
+            card.append(h("div",{class:plan.failed?"small amber":"small muted"},plan.status));
+            list.append(card);continue;
+          }
+          if(plan.saved)card.append(h("div",{class:"small muted"},"已写入 "+plan.saved+" 个标签"));
           const old=h("div",{class:"row tight"});
           if(plan.existing.length)for(const t of plan.existing)old.append(U.pill(t,""));
           else old.append(h("span",{class:"small tertiary"},"现有标签：无"));
@@ -1433,7 +1520,7 @@ const Workbench=(()=>{
           const summary=h("div",{class:"small tertiary"});
           const syncSummary=()=>{
             summary.textContent=plan.added.length?"将新增 "+plan.added.length+" 个标签（点击新标签可取消勾选）":"没有新增标签";
-            applyBtn.disabled=!plans.some(p=>p.added.length);
+            applyBtn.disabled=writing||!plans.some(p=>p.added.length);
           };
           const oldKeys=new Set(plan.existing.map(Tags.key));
           for(const t of plan.proposed){
@@ -1443,6 +1530,7 @@ const Workbench=(()=>{
               tagPill.style.cursor="pointer";
               tagPill.title="点击切换是否追加此标签";
               tagPill.addEventListener("click",()=>{
+                if(writing)return;
                 const idx=plan.added.indexOf(t);
                 if(idx>=0)plan.added.splice(idx,1);else plan.added.push(t);
                 tagPill.className="pill "+(plan.added.includes(t)?"soft":"");
@@ -1456,34 +1544,145 @@ const Workbench=(()=>{
           list.append(card);
         }
       }
-      async function run(){
-        say("");
-        let route;try{route=LR.model("tags");}catch(e){return say(e.message);}
-        const rows=await items();
-        if(!rows.length)return say("当前范围没有可处理的普通文献条目。");
-        if(rows.length>20)return say("一次最多处理 20 篇，请缩小范围或先在文库中选中条目。");
-        plans=[];
-        return locked("tags",form,async signal=>{
-          say("正在为 "+rows.length+" 篇文献生成标签…");
-          plans=await LR.pool(rows,2,async item=>Tags.plan(item,await Tags.generate(item,(p,k,t,s)=>LR.chat(p,k,t,s),signal)),signal);
-          draw();say("预览完成："+plans.reduce((n,p)=>n+p.added.length,0)+" 个新标签待追加。");
+      // Timeout and cancellation settle the UI even if a provider ignores abort.
+      async function generate(item,signal){
+        const local=new win.AbortController();
+        let stopRequest,timer;
+        const cancelled=new Promise((resolve,reject)=>{
+          stopRequest=()=>{reject(Error("已停止"));local.abort();};
+          signal.addEventListener("abort",stopRequest);
+          timer=win.setTimeout(()=>{reject(Error("模型等待超过 90 秒，请检查服务后重试"));local.abort();},90000);
         });
+        try{
+          const task=Tags.generate(item,(p,k,t,s)=>LR.chat(p,k,t,s),local.signal);
+          return Tags.plan(item,await Promise.race([task,cancelled]));
+        }finally{
+          signal.removeEventListener("abort",stopRequest);win.clearTimeout(timer);
+        }
+      }
+      function run(){
+        if(running||writing)return;
+        settled=generateBatch();
+        return settled;
+      }
+      async function generateBatch(){
+        if(controller)return say("工作台有其他任务正在运行，请待其完成后再预览。");
+        const job=tagActivity=controller=new win.AbortController(),signal=job.signal;
+        const automatic=toggle.checked;
+        let timer,written=0,tagCount=0,skipped=0,failed=0,finished=0,halt="";
+        const history=[],skipTagged=skipBox.checked;
+        const saved=()=>written?"已追加标签 · "+written+" 篇文献，共 "+tagCount+" 个标签。"+(written>1000?"仅可撤销最近 1000 篇。":""):"未修改文库。";
+        running=true;resetScope();say("正在读取文献…");
+        try{
+          const all=await items();
+          if(signal.aborted||!p.isConnected)return;
+          if(!all.length)return say("没有可处理的文献。请在文库中选中论文条目，或切换到具体分类。");
+          const rows=all.filter(item=>!skipTagged||!Tags.hasTags(item));
+          skipped=all.length-rows.length;
+          if(!rows.length)return say("全部 "+skipped+" 篇文献已有标签，已跳过，未调用模型。");
+          const route=LR.model("tags"),total=Math.ceil(rows.length/batchSize);
+          const summary="共 "+all.length+" 篇，跳过 "+skipped+" 篇，待处理 "+rows.length+" 篇，分 "+total+" 批。";
+          const confirmText=summary+"将向 "+route.profile.model+" 发送标题和摘要，预计最多 "+rows.length+" 次请求，可能计费。"+
+            (automatic?"每批全部生成成功后自动追加标签。停止时保留已写入的结果。":"仅预览，不会写入。")+
+            (automatic&&rows.length>1000?"仅可撤销最近 1000 篇。":"");
+          if((automatic||total>1||folder()||scope.value==="all")&&!win.confirm(scope.selectedOptions[0].textContent+(folder()&&children.checked?"（含子分类）":"")+" · "+confirmText+"继续吗？"))return say("已取消，未修改文库。");
+          plans=rows.map(item=>({item,status:"等待生成",added:[]}));
+          const start=Date.now(),update=()=>{
+            bar.value=finished;
+            progress.textContent="已处理 "+finished+" / "+rows.length+" 篇 · 第 "+(currentBatch+1)+" / "+total+" 批 · 跳过 "+skipped+" 篇 · 失败 "+failed+" 篇 · 已写入 "+written+" 篇 · "+Math.floor((Date.now()-start)/1000)+" 秒";
+          };
+          bar.max=rows.length;meter.hidden=false;update();timer=win.setInterval(update,1000);
+          for(let offset=0;offset<rows.length&&!signal.aborted&&!halt;offset+=batchSize){
+            currentBatch=offset/batchSize;if(followBatch)pageIndex=currentBatch;
+            let index=offset;
+            const end=Math.min(offset+batchSize,rows.length),priorFailures=failed;
+            say(summary+" 正在生成第 "+(currentBatch+1)+" 批 · "+route.profile.model+(automatic?" · 本次自动应用":" · 仅预览"));
+            async function worker(){
+              while(index<end&&!signal.aborted&&!halt){
+                const i=index++,item=rows[i];
+                try{
+                  if(item.deleted||(skipTagged&&Tags.hasTags(item))){
+                    skipped++;plans[i].status="已跳过，条目已删除或已有标签";
+                  }else{
+                    plans[i].status="正在生成…";draw();
+                    const plan=await generate(item,signal);
+                    if(signal.aborted)break;
+                    plans[i]=plan;
+                  }
+                }catch(e){
+                  if(signal.aborted)break;
+                  plans[i].status=e.message||"生成失败";plans[i].failed=true;failed++;
+                  if(/HTTP (400|401|403|404|429)|无法连接|未读取到已保存的密钥/.test(e.message))halt=e.message;
+                  else if(i>=2&&plans[i-1].failed&&plans[i-2].failed)halt="连续多篇失败，请检查模型与服务后重试";
+                }
+                finished++;update();draw();
+              }
+            }
+            update();await Promise.all([worker(),worker()]);
+            if(automatic&&!signal.aborted&&!halt&&failed===priorFailures){
+              const batch=plans.slice(offset,end).filter(plan=>plan.added.length);
+              if(batch.length){
+                writing=true;buttons();say("正在保存第 "+(currentBatch+1)+" 批，已完成的批次会保留。");
+                try{
+                  const changes=await Tags.apply(batch,trackRefresh,{skipTagged,history,signal});
+                  for(const plan of batch){
+                    if(plan.skipped){skipped++;plan.status="已有标签，已跳过";plan.added=[];continue;}
+                    const rec=changes.find(r=>r.itemID===plan.item.id);
+                    if(!rec)continue;
+                    written++;tagCount+=rec.tags.length;
+                    Object.assign(plan,Tags.plan(plan.item,plan.proposed),{added:[],saved:rec.tags.length});
+                  }
+                }finally{writing=false;update();draw();}
+              }
+            }
+          }
+          if(closed)return;
+          for(const plan of plans)if(plan.status&&!plan.failed&&["等待生成","正在生成…"].includes(plan.status))plan.status="已停止，未生成";
+          const count=plans.reduce((sum,x)=>sum+x.added.length,0);
+          update();
+          say((halt?"已停止 · "+halt:signal.aborted?"已停止":failed?"预览结束，"+failed+" 篇失败，失败批次未自动写入":"预览完成")+" · "+count+" 个新标签待追加。"+saved());
+        }catch(e){say("处理中断 · "+(e.message||"请重新选择文献后重试")+"。"+(history.length?"本次已保存 "+history.length+" 篇，请核对后继续。":""));}
+        finally{
+          win.clearInterval(timer);
+          running=false;toggle.checked=false;preview.textContent="预览标签";
+          if(controller===job)controller=null;
+          if(tagActivity===job)tagActivity=null;
+          draw();
+        }
       }
       async function apply(){
-        const n=plans.reduce((n,p)=>n+p.added.length,0);
+        if(writing||closed)return;
+        const selected=plans.filter(p=>p.added.length);
+        const n=selected.reduce((sum,p)=>sum+p.added.length,0);
         if(!n)return say("没有可追加的新标签。");
-        if(!win.confirm("向 "+plans.filter(p=>p.added.length).length+" 篇文献追加 "+n+" 个标签？只添加，不删除现有标签。"))return;
-        return locked("tags",form,async()=>{
-          const changed=await Tags.apply(plans);
-          for(const p of plans){p.existing=[...p.existing,...p.added];p.added=[];}
-          draw();say("已追加标签，可撤销上次。");
-        });
+        if(!win.confirm((running?"将停止剩余生成。":"")+"向 "+selected.length+" 篇文献追加 "+n+" 个标签？只添加，不删除现有标签。"+(selected.length>1000?"仅可撤销最近 1000 篇。":"")))return;
+        writing=true;
+        if(running){tagActivity?.abort();await settled;}
+        if(closed||!p.isConnected){writing=false;return;}
+        meter.hidden=true;say("正在写入已选标签…");buttons();
+        try{
+          const changed=[],history=[];
+          for(let i=0;i<selected.length&&!closed&&p.isConnected;i+=batchSize){
+            say("正在写入已选标签 · "+i+" / "+selected.length+" 篇");
+            changed.push(...await Tags.apply(selected.slice(i,i+batchSize),trackRefresh,{skipTagged:skipBox.checked,history}));
+          }
+          for(const plan of selected){
+            if(plan.skipped)plan.status="已有标签，已跳过";
+            Object.assign(plan,Tags.plan(plan.item,plan.proposed),{added:[]});
+          }
+          const skipped=selected.filter(plan=>plan.skipped).length;
+          say((changed.length?"已追加标签 · "+changed.length+" 篇文献，共 "+changed.reduce((sum,r)=>sum+r.tags.length,0)+" 个标签。"+(changed.length>1000?"仅可撤销最近 1000 篇。":"可撤销上次。"):"没有需要新增的标签。")+(skipped?" 已跳过 "+skipped+" 篇已有标签的文献。":""));
+        }catch(e){say("写入中断，请检查已保存的标签 · "+e.message);}
+        finally{writing=false;draw();}
       }
       async function undo(){
-        if(!win.confirm("撤销上次追加的标签？只移除上次由 ScholarRill 添加的标签。"))return;
-        return locked("tags",form,async()=>{
-          const done=await Tags.undo();plans=[];draw();say(done.length?"已撤销 "+done.length+" 篇文献的标签。":"没有可撤销的标签。");
-        });
+        if(writing||running||!win.confirm("撤销上次对 "+Tags.lastUndo().length+" 篇文献追加的标签？只移除 ScholarRill 添加的标签。"))return;
+        writing=true;buttons();
+        try{
+          const done=await Tags.undo(trackRefresh);plans=[];meter.hidden=true;
+          say(done.length?"已撤销 "+done.length+" 篇文献的标签。":"没有可撤销的标签。");
+        }catch(e){say("撤销失败 · "+e.message);}
+        finally{writing=false;draw();}
       }
       draw();
       return p;
@@ -1498,6 +1697,7 @@ const Workbench=(()=>{
     function go(target,extra={}){
       if(target&&typeof target==="object"){extra=target;target=extra.view;}
       if(!VIEWS.includes(target))target=activeView||"search";
+      if(tagActivity){tagActivity.abort();if(controller===tagActivity)controller=null;tagActivity=null;}
       activeView=target;
       if(target==="cite"&&extra.seed){
         const p=extra.seed;
