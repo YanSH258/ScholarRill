@@ -1,0 +1,22 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const load=n=>fs.readFileSync(__dirname+"/../src/"+n+".js","utf8");
+const calls=[];let selects=0;
+global.window={ChromeUtils:{importESModule:()=>({Sqlite:{openConnection:async()=>({execute:async(sql,params)=>{calls.push([sql,params]);if(sql.startsWith("SELECT")){selects++;return selects===1?[{name_key:"example journal"}]:[];}return [];},close:async()=>{}})}})}};
+const Zotero={DataDirectory:{dir:"/fixture"},File:{createDirectoryIfMissing(){}}};
+const J=eval(load("journal")+";Journal");
+(async()=>{
+  const csv='\uFEFF期刊名,ISSN,CAS,JCR,IF,Top,大类\n"Example, Journal",1234-5678,一,Q1,7.5,true,材料\nBad IF,0000-0000,9,Q9,nope,0,其他\n';
+  const p=J.preview(csv);
+  assert.equal(p.rows.length,1);assert.equal(p.errors.length,1);
+  assert.deepEqual(p.rows[0],{journal_name:"Example, Journal",name_key:"example journal",issn:"1234-5678",eissn:"",cas_zone:1,jcr_quartile:"Q1",impact_factor:7.5,cas_top:1,cas_category:"材料"});
+  const r=await J.importRows(window,[...p.rows,{journal_name:"New Journal",name_key:"new journal",issn:"",eissn:"",cas_zone:2,jcr_quartile:"Q2",impact_factor:5,cas_top:0,cas_category:""}]);
+  assert.deepEqual(r,{added:1,updated:1,total:2});
+  assert.ok(calls.some(([s])=>s.startsWith("BEGIN TRANSACTION")));assert.ok(calls.some(([s])=>s.startsWith("COMMIT")));
+  assert.equal(calls.filter(([s])=>s.startsWith("INSERT OR REPLACE")).length,2);
+  let backed="";
+  window.IOUtils={exists:async()=>true,copy:async(a,b)=>{backed=b;}};
+  await J.importRows(window,p.rows);
+  assert.ok(backed.endsWith("journals.sqlite.bak"));
+  delete window.IOUtils;
+  console.log("PASS CSV parsing, aliases, normalization, validation, transactional upsert");
+})().catch(e=>{console.error(e);process.exitCode=1});

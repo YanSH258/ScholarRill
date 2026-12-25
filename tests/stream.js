@@ -1,0 +1,25 @@
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const load=n=>fs.readFileSync(__dirname+"/../src/"+n+".js","utf8");
+let fetch;
+const {L,P}=eval(load("core")+load("paper")+";({L:LR,P:Paper})");
+const profile={model:"fixture",base:"https://model.invalid/v1"};
+const controller=new AbortController();
+const stream=txt=>new Response(new ReadableStream({start(c){for(const byte of new TextEncoder().encode(txt))c.enqueue(Uint8Array.of(byte));c.close()}}),{headers:{"content-type":"text/event-stream"}});
+const event=content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\r\n\r\n';
+(async()=>{
+ const updates=[];
+ const call=()=>L.chat(profile,"secret",[],controller.signal,{update:v=>updates.push(P.answerPreview(v))});
+ fetch=async()=>stream(':ping\r\n\r\n'+event('{"answer":"中文')+event('温度 500 K","quotes":[]}')+'data: [DONE]\n\n');
+ assert.equal(JSON.parse(await call()).answer,"中文温度 500 K");assert.equal(updates[0],"中文");
+ fetch=async()=>stream(event('{"answer":"incomplete'));
+ await assert.rejects(call(),/提前结束/);
+ let attempts=0;
+ fetch=async(_,init)=>{attempts++;return JSON.parse(init.body).stream?Response.json({error:{message:"stream unsupported"}},{status:400}):Response.json({choices:[{message:{content:"ok"}}]});};
+ assert.equal(await call(),"ok");assert.equal(attempts,2);
+ attempts=0;fetch=async()=>{attempts++;return new Response("denied",{status:401})};
+ await assert.rejects(call(),/401.*已携带/);assert.equal(attempts,1);
+ await assert.rejects(L.chat({...profile,remember:true},"",[],controller.signal),/未发送请求/);
+ assert.equal(attempts,1);
+ await assert.rejects(L.chat(profile,"",[],controller.signal),/401.*未携带/);assert.equal(attempts,2);
+ console.log("PASS SSE split UTF-8, early output, interrupted response, explicit unsupported fallback, no auth retry");
+})().catch(e=>{console.error(e);process.exitCode=1});

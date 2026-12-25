@@ -1,0 +1,25 @@
+# 构建产物与发布安装包（通过 GitHub Releases 分发，不入库）
+dist/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# 本地临时文件、备份与敏感配置
+*.local
+*.secret
+.env
+.env.*
+*.tmp
+*.bak
+tests/tmp/

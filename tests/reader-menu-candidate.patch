@@ -1,0 +1,19 @@
+--- a/src/lifecycle.js
++++ b/src/lifecycle.js
+@@ -4,12 +4,14 @@
+ let running=false,observer;
+ function follow(win){ReaderPanel.follow(win);}
+ // The reader's own text-selection menu gets one entry: translate here, next to the selection.
+-function onSelection({reader,params,append}){
++function onSelection({reader,doc,params,append}){
+   const selected=params?.annotation?.text?.trim();
+   const main=Zotero.getMainWindow();
+   if(!selected||!running||!main)return;
+   Pop.close();
+-  const button=main.document.createElementNS("http://www.w3.org/1999/xhtml","button");
++  // Reader menu nodes must be owned by the reader document, not the main XUL window.
++  const owner=doc||reader._iframe?.contentDocument||main.document;
++  const button=owner.createElementNS("http://www.w3.org/1999/xhtml","button");
+   ReaderPanel.selection(main,reader,selected);
+   const ask=button.cloneNode(false);
+   ask.textContent="加入对话";

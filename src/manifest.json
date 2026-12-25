@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "知溯 · ScholarRill",
+  "version": "1.0.0",
+  "description": "划词翻译、多轮问答、AI 精读与思维导图、文献检索与追踪、期刊指标列、AI 分类标签、模板与只读 MCP。",
+  "applications": {
+    "zotero": {
+      "id": "leafread@local.research",
+      "update_url": "https://github.com/YanSH258/ScholarRill/releases/latest/download/update.json",
+      "strict_min_version": "10.0",
+      "strict_max_version": "10.*"
+    }
+  }
+}
