@@ -690,12 +690,13 @@ const Workbench=(()=>{
 
       const capSelect=U.select("单次评分上限",[[10,"每次最多 10 篇"],[20,"每次最多 20 篇"],[40,"每次最多 40 篇"],[60,"每次最多 60 篇"]],D.cap);
       capSelect.addEventListener("change",()=>{D.cap=capSelect.value;});
+      const enrichBtn=U.button(null,"补全缺失/截断摘要",()=>runEnrich(),"secondary sm","file");
       const aiBtn=U.button(null,"AI 二次排序",()=>runAI(),"primary sm","sparkle");
       const aiBar=h("div",{class:"card row between",style:{padding:"12px 14px",gap:"12px"}},
         h("div",{class:"stack",style:{gap:"2px",flex:"1",minWidth:"220px"}},
-          h("div",{class:"semibold"},"可选 AI 二次排序（显式启用 · 本地缓存 · 断点续跑）"),
-          h("p",{class:"small muted"},"仅在点击右侧按钮后发送入选论文的公开标题与摘要；缺摘要条目自动封顶 7.0 分并标为「待核查」，模型异常时保留本地筛选结果。")),
-        h("div",{class:"row tight"},capSelect,aiBtn));
+          h("div",{class:"semibold"},"摘要补全与可选 AI 二次排序（显式触发 · 本地缓存 · 断点续跑）"),
+          h("p",{class:"small muted"},"可按公开 DOI 从 OpenAlex / Europe PMC / Crossref 补全缺失或疑似截断的 RSS 摘要（不覆盖完整摘要）。AI 评分仅在点击按钮后发送标题与摘要；缺摘要条目仍封顶 7.0 分。")),
+        h("div",{class:"row tight",style:{flexWrap:"wrap"}},enrichBtn,capSelect,aiBtn));
 
       const journalPick=U.select("按期刊过滤",[["","全部期刊"]]);
       const rulePick=U.select("按主题过滤",[["","全部主题规则"]]);
@@ -808,19 +809,27 @@ const Workbench=(()=>{
         const badges=h("div",{class:"row tight"});
         if(x.srState==="new")badges.append(h("span",{class:"dot",title:"未读"}));
         if(x.needsVerify)badges.append(U.pill("待核查 · 缺摘要","amber"));
+        else if(x.truncatedAbstract)badges.append(U.pill("摘要疑似截断","amber"));
         else if(x.tier==="high")badges.append(U.pill("重点必读","accent"));
         else if(x.tier==="medium")badges.append(U.pill("相关推荐","blue"));
+        if(x.abstractSource)badges.append(U.pill("摘要补全 · "+x.abstractSource,"blue"));
         if(x.srState==="later")badges.append(U.pill("稍后读","blue"));
         if(x.inLibrary)badges.append(U.pill("库内已有",""));
         if((x.feedNames||[]).length>1)badges.append(U.pill("合并 "+x.feedNames.length+" 个订阅源","accent"));
 
         const scoreVal=Number.isFinite(x.aiScore)?"AI "+x.aiScore:"本地 "+x.localScore;
+        const scorePill=U.pill(scoreVal,"score");
+        if(x.scoreBreakdown){
+          scorePill.title="综合分 "+x.scoreBreakdown.final+" = 0.70×相关 "+x.scoreBreakdown.relevance+" + 0.20×新鲜度 "+x.scoreBreakdown.freshness+" + 0.10×期刊 "+x.scoreBreakdown.journal;
+        }
         const titleBox=h("div",{class:"grow",style:{minWidth:"0"}},
           badges.childNodes.length?h("div",{style:{marginBottom:"4px"}},badges):null,
           h("h3",{class:"wrap"},x.title),
           x.zh?h("p",{class:"lead",style:{marginTop:"4px",color:"var(--text)"}},x.zh):
-            (x.noAbstract?h("p",{class:"small amber",style:{marginTop:"4px"}},"原订阅未返回摘要，仅凭标题命中，请核查原文避免误判。"):""));
-        card.append(h("div",{class:"row top",style:{gap:"12px"}},check,titleBox,U.pill(scoreVal,"score")));
+            (x.noAbstract?h("p",{class:"small amber",style:{marginTop:"4px"}},"原订阅未返回摘要，仅凭标题命中，可点击上方「补全缺失/截断摘要」。"):""));
+        const scoreCol=h("div",{class:"stack sm",style:{alignItems:"flex-end",flex:"none"}},scorePill,
+          Number.isFinite(x.finalScore)?U.pill("综合 "+x.finalScore,"metric"):"");
+        card.append(h("div",{class:"row top",style:{gap:"12px"}},check,titleBox,scoreCol));
 
         const meta=h("div",{class:"row tight",style:{paddingLeft:"24px",flexWrap:"wrap"}});
         if(x.journal)meta.append(h("span",{class:"medium"},x.journal));
@@ -861,10 +870,13 @@ const Workbench=(()=>{
           h("div",{class:"inset small muted grow",style:{flex:"1 1 260px"}},whyParts.join("  ·  ")||"本地概念匹配入选"),
           actions));
 
-        const more=h("details",{class:"fold",style:{paddingLeft:"24px"}},h("summary",null,"摘要与题录"));
+        if(x.abstract){
+          card.append(h("p",{class:"small muted wrap",style:{paddingLeft:"24px",lineHeight:"1.6"}},U.short(x.abstract,260)));
+        }
+        const more=h("details",{class:"fold",style:{paddingLeft:"24px"}},h("summary",null,"完整摘要与题录"));
         more.append(
           h("p",{class:"small muted wrap",style:{marginTop:"6px"}},x.abstract||"原订阅未提供摘要（待核查，未编造摘要）"),
-          h("p",{class:"small tertiary",style:{marginTop:"4px"}},[(x.authors||[]).join(", "),x.doi?"DOI "+x.doi:"",x.recordURL||""].filter(Boolean).join("  ·  "))
+          h("p",{class:"small tertiary",style:{marginTop:"4px"}},[(x.authors||[]).join(", "),x.abstractSource?"摘要来源 "+x.abstractSource:"",x.doi?"DOI "+x.doi:"",x.recordURL||""].filter(Boolean).join("  ·  "))
         );
         card.append(more);
         return card;
@@ -941,6 +953,21 @@ const Workbench=(()=>{
         });
       }
 
+      async function runEnrich(){
+        say("");
+        if(!D.report?.items?.length)return say("当前没有可补全的入选论文，请先同步并筛选。");
+        const need=D.report.items.filter(x=>!x.retracted&&(!Watch.stripHTML(x.abstract||"")||Discover.isTruncatedAbstract(x.abstract))&&x.doi);
+        if(!need.length)return say("当前入选条目均已有完整摘要，或缺少可用于补全的 DOI。");
+        return locked("digest",p,async signal=>{
+          say("正在按 DOI 补全缺失或截断摘要（共 "+need.length+" 篇候选）…");
+          const res=await Digest.enrichAbstracts(win,D.report.items,{rules:D.report.rules,onProgress:t=>say(t)},signal);
+          if(closed||signal.aborted)return;
+          D.report.funnel.noAbstract=D.report.items.filter(x=>x.noAbstract).length;
+          draw();
+          say("已补全 "+res.enriched+" 篇摘要 · 仍缺 "+res.remainingMissing+" 篇"+(res.warnings.length?"　提示："+res.warnings.join("；"):""));
+        });
+      }
+
       async function runAI(){
         say("");
         if(!D.report?.items?.length)return say("当前没有需要评分的入选论文，请先同步并筛选。");
@@ -972,8 +999,20 @@ const Workbench=(()=>{
       let activeSeed=extra.plan||null,editingId=null,visibleLimit=50;
       const dest=destPick("入库位置");
       const toDigest=U.button(null,"每日 / 每周精选 →",()=>go("digest"),"ghost sm","sparkle");
+      const enrichInboxBtn=U.button(null,"补全摘要",async()=>{
+        enrichInboxBtn.disabled=true;
+        try{
+          const items=Watch.read().items.filter(x=>x.status!=="ignored");
+          const need=items.filter(x=>!x.retracted&&(!Watch.stripHTML(x.abstract||"")||Discover.isTruncatedAbstract(x.abstract))&&x.doi);
+          if(!need.length){say("当前收件箱条目均已有完整摘要，或缺少 DOI。");return;}
+          say("正在按 DOI 补全收件箱摘要（"+need.length+" 篇候选）…");
+          const res=await Digest.enrichAbstracts(win,items,{onProgress:t=>say(t)});
+          paint();
+          say("已补全 "+res.enriched+" 篇摘要 · 仍缺 "+res.remainingMissing+" 篇"+(res.warnings.length?"　提示："+res.warnings.join("；"):""));
+        }catch(e){say(e.message);}finally{enrichInboxBtn.disabled=false;}
+      },"secondary sm","file");
       const sync=h("button",{type:"button",class:"btn secondary sm"},"立即同步全部");
-      const p=page("inbox","追踪收件箱","汇总研究方向定时追踪与指定期刊更新；关闭期间的新论文在下次启动时自动补查。",h("div",{class:"row tight"},toDigest,sync));
+      const p=page("inbox","追踪收件箱","汇总研究方向定时追踪与指定期刊更新；关闭期间的新论文在下次启动时自动补查。",h("div",{class:"row tight"},toDigest,enrichInboxBtn,sync));
       const {say}=pages.inbox;
       const storageWarn=h("div",{class:"card small amber",style:{padding:"10px 14px"},hidden:""});
       let feeds=[];try{feeds=Watch.feeds();}catch{say("Zotero 订阅尚未就绪，请稍后重开收件箱");}
@@ -1203,7 +1242,10 @@ const Workbench=(()=>{
       function inboxCard(x,data){
         const card=h("article",{class:"card paper"});
         const tags=h("div",{class:"row tight"},x.status==="new"?h("span",{class:"dot"}):"");
+        const isTrunc=!!x.abstract&&Discover.isTruncatedAbstract(x.abstract);
         if(x.noAbstract)tags.append(U.pill("待核查 · 缺摘要","amber"));
+        else if(isTrunc)tags.append(U.pill("摘要疑似截断","amber"));
+        if(x.abstractSource)tags.append(U.pill("摘要补全 · "+x.abstractSource,"blue"));
         if(x.status==="later")tags.append(U.pill("稍后读","blue"));
         for(const mr of Watch.itemRules(x,data)){
           tags.append(U.pill((mr.kind==="journal"?"命中期刊：":"命中方向：")+U.short(mr.label,24),mr.kind==="journal"?"blue":"accent"));
@@ -1212,6 +1254,10 @@ const Workbench=(()=>{
         tags.append(h("span",{class:"small tertiary",style:{marginLeft:"auto"}},dateLabel));
         card.append(tags,h("h3",{class:"wrap"},x.title),h("div",{class:"row tight"},h("span",{class:"small muted"},[x.journal,x.doi].filter(Boolean).join("  ·  ")),x.metrics?U.pill(Quality.describe(x.metrics),"metric"):""));
         if(x.feedName)card.append(h("div",{class:"small muted wrap"},"订阅 · "+((x.feedNames||[]).join(" + ")||x.feedName)+(x.matches?.length?"　匹配 "+x.matches.join(" + "):"")));
+        card.append(h("p",{class:"small muted wrap",style:{lineHeight:"1.6"}},x.abstract?U.short(x.abstract,220):"原订阅未提供摘要"));
+        if(x.abstract&&x.abstract.length>220){
+          card.append(h("details",{class:"fold"},h("summary",null,"展开完整摘要"),h("p",{class:"small muted wrap",style:{marginTop:"6px"}},x.abstract)));
+        }
         const actions=h("div",{class:"row end tight",style:{marginLeft:"auto",flexWrap:"wrap"}});
         if(x.feedRefs?.length)act(actions,"打开原订阅",()=>{
           const res=Watch.openFeedItem(win,x);

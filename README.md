@@ -89,9 +89,7 @@ python -B tests/zotero_qa.py --explore
 
 ## 参考与致谢
 
-以下项目仅作为功能与工作流设计参考，本仓库源码 100% 独立编写，不包含其代码或运行时依赖：
+以下项目仅作为功能与工作流设计参考，本仓库源码不包含其代码或运行时依赖：
 
-- [Daily_Paper_Digest](https://github.com/YanSH258/Daily_Paper_Digest)：参考期刊订阅漏斗筛选、日报/周报结构与评分流程。
 - [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)：参考单篇论文对话上下文、缓存与阅读笔记组织。
-- [PaperNexus](https://github.com/shixtang/PaperNexus--)：参考多库检索、自适应补搜与跨篇摘要统读工作流。
 - [Zotero Feeds & Plugin Docs](https://www.zotero.org/support/dev/start)：依赖 Zotero 原生订阅与插件 API。

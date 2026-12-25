@@ -92,13 +92,31 @@ const Discover=(()=>{
         warnings.add(label+(c.signal.aborted?" · 超时":" · 连接失败"));return null;
       } finally {clearTimeout(timer);signal.removeEventListener("abort",abort);}
     }
+  function isTruncatedAbstract(text){
+    const t=String(text||"").trim();
+    if(!t)return true;
+    if(/(?:\.\.\.|…|\.\s\.\s\.)$/.test(t))return true;
+    const words=t.split(/\s+/);
+    if(words.length&&words[words.length-1].length>40)return true;
+    if(t.length>=80&&!/[.!?。！？)\]"'”’]$/.test(t))return true;
+    return false;
+  }
+  function isBetterAbstract(nextText,oldText){
+    const a=String(nextText||"").trim(),b=String(oldText||"").trim();
+    if(a.length<80||/^(no abstract|abstract unavailable)/i.test(a))return false;
+    if(!b)return true;
+    const at=isTruncatedAbstract(a),bt=isTruncatedAbstract(b);
+    if(bt&&!at)return true;
+    if(bt&&at&&a.length>b.length)return true;
+    return false;
+  }
   async function enrich(rows,opt,signal,warnings,progress){
-    const pending=()=>rows.filter(p=>!p.retracted&&!p.abstract&&/^10\.\d{4,9}\/[-a-z0-9._;()/]+$/i.test(p.doi));
+    const pending=()=>rows.filter(p=>!p.retracted&&(!p.abstract||isTruncatedAbstract(p.abstract))&&/^10\.\d{4,9}\/[-a-z0-9._;()/]+$/i.test(p.doi));
     const targets=new Map(pending().slice(0,60).map(p=>[p.doi,p]));
     if(!targets.size)return 0;
     let count=0;
     for(const source of ["OpenAlex","Europe PMC","Crossref"]){
-      const ids=[...targets.keys()].filter(id=>!targets.get(id).abstract&&!targets.get(id).retracted);
+      const ids=[...targets.keys()].filter(id=>{const p=targets.get(id);return (!p.abstract||isTruncatedAbstract(p.abstract))&&!p.retracted;});
       if(!ids.length)break;
       progress("摘要补全 · "+source+" · 待查 "+ids.length+" 篇");
       const size=source==="Crossref"?1:20;
@@ -117,8 +135,8 @@ const Discover=(()=>{
           const p=targets.get(id);
           if(r.is_retracted||r.isRetracted==="Y"){p.retracted=true;continue;}
           const text=source==="Europe PMC"?clean(r.abstractText):normalize(r,source).abstract;
-          if(!p.abstract&&text.length>=80&&!/^(no abstract|abstract unavailable)/i.test(text)){
-            p.abstract=text;p.abstractSource=source;p.completed=true;count++;
+          if(isBetterAbstract(text,p.abstract)){
+            p.abstract=text;p.abstractSource=source;p.completed=true;p.noAbstract=false;p.truncatedAbstract=isTruncatedAbstract(text);count++;
           }
         }
       }
@@ -316,5 +334,5 @@ const Discover=(()=>{
     for(const row of extra.rows)pool.push(row);
     opt.onHits?.("引文扩展",extra.rows.length);
   }
-  return {expand,catalogs,component,matchesJournal,request,run,enrich,normalize,rank,merge,doi,valid,identity};
+  return {expand,catalogs,component,matchesJournal,request,run,enrich,isTruncatedAbstract,isBetterAbstract,normalize,rank,merge,doi,valid,identity};
 })();

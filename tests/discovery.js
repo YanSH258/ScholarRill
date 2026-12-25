@@ -82,4 +82,36 @@ const p={remember:true,base:"https://fixture.invalid/v1"},profiles=()=>({chat:p}
  assert.equal((await I.commit(await I.preview([pdf],"1"),"1",true)).attached,1);
  await I.commit(await I.preview([pdf],"1"),"1",true);assert.equal(downloads,1);
  console.log("PASS import preview, target collection, repeated import, unresolved DOI");
+ assert.equal(D.isTruncatedAbstract(""),true);
+ assert.equal(D.isTruncatedAbstract("Truncated abstract text ending with..."),true);
+ assert.equal(D.isTruncatedAbstract("A".repeat(90)+" without terminal punctuation"),true);
+ assert.equal(D.isTruncatedAbstract("Complete sentence with proper ending period."),false);
+ const fullAbs="This is a complete abstract sentence describing magnesium doped hydroxyapatite surface chemistry in full detail with proper ending.";
+ const truncAbs="Truncated RSS excerpt about magnesium doped hydroxyapatite surface chemistry that cuts off...";
+ assert.equal(D.isBetterAbstract(fullAbs,truncAbs),true);
+ assert.equal(D.isBetterAbstract(truncAbs,fullAbs),false);
+ assert.equal(D.isBetterAbstract("short",truncAbs),false);
+ const savedFetch=fetch;
+ fetch=async(url)=>{
+   const u=new URL(url);
+   if(u.hostname==="api.openalex.org"&&u.searchParams.get("filter")?.includes("10.1234/trunc")){
+     const words=fullAbs.split(" "),idx={};
+     words.forEach((w,i)=>{(idx[w] ||= []).push(i);});
+     return Response.json({results:[{doi:"https://doi.org/10.1234/trunc",abstract_inverted_index:idx}]});
+   }
+   return savedFetch(url);
+ };
+ const enrichedRows=[
+   {doi:"10.1234/trunc",title:"Truncated paper",abstract:truncAbs},
+   {doi:"10.1234/keep",title:"Complete paper",abstract:fullAbs}
+ ];
+ const warns=new Set();
+ const got=await D.enrich(enrichedRows,{controller},controller().signal,warns,()=>{});
+ assert.equal(got,1);
+ assert.equal(enrichedRows[0].abstract,fullAbs);
+ assert.equal(enrichedRows[0].abstractSource,"OpenAlex");
+ assert.equal(enrichedRows[0].truncatedAbstract,false);
+ assert.equal(enrichedRows[1].abstract,fullAbs);
+ assert.equal(enrichedRows[1].abstractSource,undefined);
+ console.log("PASS truncated abstract detection and non-destructive enrichment");
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -184,7 +184,48 @@ const Digest=(()=>{
     if(s>=6.5)return "medium";
     return "low";
   }
-  function scoreLocal(p,matchedRules){
+  function parsePubDayMs(raw){
+    const s=String(raw||"").trim();
+    if(!s)return NaN;
+    let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if(m)return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),12,0,0).getTime();
+    m=s.match(/^(\d{4})\/(\d{2})\/(\d{2})/);
+    if(m)return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),12,0,0).getTime();
+    m=s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if(m)return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),12,0,0).getTime();
+    return NaN;
+  }
+  function freshnessScore(p,now=Date.now()){
+    let dt=parsePubDayMs(p?.pubDate);
+    if(!Number.isFinite(dt)&&Number.isFinite(p?.arrivedAt))dt=p.arrivedAt;
+    if(!Number.isFinite(dt))dt=parsePubDayMs(p?.arrivedDay);
+    if(!Number.isFinite(dt))return 5.0;
+    const ageDays=Math.max(0,(now-dt)/86400000);
+    return Math.round(Math.max(0,Math.min(10,10*Math.max(0,1-ageDays/30)))*10)/10;
+  }
+  const ZONE_SCORE={1:10.0,2:7.0,3:4.0,4:2.0};
+  function journalBonus(p){
+    const m=p?.metrics;
+    const zone=Number(m?.cas);
+    if(zone in ZONE_SCORE)return ZONE_SCORE[zone];
+    const impact=Number(m?.impact);
+    if(Number.isFinite(impact)&&impact>0)return Math.round(Math.max(1,Math.min(10,3+Math.log10(impact+1)*3))*10)/10;
+    return 3.0;
+  }
+  function computeComposite(p,now=Date.now()){
+    const rel=Number.isFinite(p.aiScore)?p.aiScore:(Number.isFinite(p.localScore)?p.localScore:5.0);
+    const fresh=freshnessScore(p,now);
+    const jBonus=journalBonus(p);
+    let final=0.70*rel+0.20*fresh+0.10*jBonus;
+    if(p.noAbstract)final=Math.min(final,7.0);
+    final=Math.round(Math.max(0,Math.min(10,final))*10)/10;
+    p.freshnessScore=fresh;
+    p.journalScore=jBonus;
+    p.finalScore=final;
+    p.scoreBreakdown={relevance:Math.round(rel*10)/10,freshness:fresh,journal:jBonus,final};
+    return final;
+  }
+  function scoreLocal(p,matchedRules,now=Date.now()){
     const reqSet=new Set(),optSet=new Set();
     let maxTitleHits=0;
     const normTitle=" "+Watch.normTitle(p.title)+" ";
@@ -204,6 +245,8 @@ const Digest=(()=>{
     let score=5.6+Math.min(1.8,maxTitleHits*0.75)+Math.min(1.8,p.optionalHits.length*0.6)+Math.min(0.8,Quality.weight(p)*0.12);
     score=Math.round(Math.min(9.6,score)*10)/10;
     p.noAbstract=!Watch.stripHTML(p.abstract||"");
+    p.truncatedAbstract=!p.noAbstract&&Discover.isTruncatedAbstract(p.abstract);
+    p.truncHint=p.truncatedAbstract?"原订阅摘要疑似截断，可点击补全完整摘要":"";
     if(p.noAbstract){
       p.needsVerify=true;
       p.verifyReason="原订阅未提供摘要，仅凭标题命中，待核查";
@@ -218,9 +261,10 @@ const Digest=(()=>{
     }
     p.localScore=score;
     p.tier=computeTier(p);
+    computeComposite(p,now);
     return p;
   }
-  function applyCachedEntry(p,entry){
+  function applyCachedEntry(p,entry,now=Date.now()){
     if(!entry)return false;
     const rawScore=Number.isFinite(entry.score)?entry.score:p.localScore;
     const capped=p.noAbstract?Math.min(rawScore,7.0):Math.min(10,Math.max(0,rawScore));
@@ -234,6 +278,7 @@ const Digest=(()=>{
     p.aiCached=true;
     p.aiModel=entry.model||"";
     p.tier=computeTier(p);
+    computeComposite(p,now);
     return true;
   }
   function buildSpecFromRules(rules){
@@ -410,15 +455,64 @@ const Digest=(()=>{
     };
     return {period:range.period,range,rules:allRules,feeds:selectedFeeds,items:selected,warnings,funnel,spec,modelKey,noRules:false};
   }
-  function sortItems(items){
+  function sortItems(items,now=Date.now()){
+    for(const p of items)if(!Number.isFinite(p.finalScore))computeComposite(p,now);
+    const pubDigits=p=>Number(String(p.pubDate||p.arrivedDay||p.year||"").replace(/\D+/g,"").slice(0,8))||0;
     items.sort((a,b)=>{
-      const sa=Number.isFinite(a.aiScore)?a.aiScore:a.localScore;
-      const sb=Number.isFinite(b.aiScore)?b.aiScore:b.localScore;
-      if(sb!==sa)return sb-sa;
-      if(!!a.needsVerify!==!!b.needsVerify)return a.needsVerify?1:-1;
-      return (b.arrivedAt||0)-(a.arrivedAt||0)||a.title.localeCompare(b.title);
+      const fa=Number.isFinite(a.finalScore)?a.finalScore:(Number.isFinite(a.aiScore)?a.aiScore:a.localScore);
+      const fb=Number.isFinite(b.finalScore)?b.finalScore:(Number.isFinite(b.aiScore)?b.aiScore:b.localScore);
+      if(fb!==fa)return fb-fa;
+      const ra=Number.isFinite(a.aiScore)?a.aiScore:a.localScore;
+      const rb=Number.isFinite(b.aiScore)?b.aiScore:b.localScore;
+      if(rb!==ra)return rb-ra;
+      const da=pubDigits(a),db=pubDigits(b);
+      if(db!==da)return db-da;
+      return String(Watch.itemKey(a)||a.title).localeCompare(String(Watch.itemKey(b)||b.title));
     });
     return items;
+  }
+  async function enrichAbstracts(win,items,opts={},signal){
+    const sig=signal||makeAC(win).signal;
+    const warnings=new Set();
+    const candidates=(items||[]).filter(p=>p&&!p.retracted&&(!Watch.stripHTML(p.abstract||"")||Discover.isTruncatedAbstract(p.abstract)));
+    const before=new Map(candidates.map(p=>[p,p.abstract||""]));
+    const enriched=candidates.length?await Discover.enrich(candidates,{controller:()=>makeAC(win)},sig,warnings,opts.onProgress||(()=>{})):0;
+    const rules=opts.rules||Watch.read().rules||[];
+    const now=Number.isFinite(opts.now)?opts.now:Date.now();
+    let watchDirty=false;
+    const watchData=Watch.read();
+    const watchByKey=new Map((watchData.items||[]).map(x=>[Watch.itemKey(x),x]));
+    for(const p of candidates){
+      const changed=(p.abstract||"")!==before.get(p);
+      if(!changed)continue;
+      p.noAbstract=!Watch.stripHTML(p.abstract||"");
+      p.truncatedAbstract=!p.noAbstract&&Discover.isTruncatedAbstract(p.abstract);
+      p.truncHint=p.truncatedAbstract?"原订阅摘要疑似截断，可点击补全完整摘要":"";
+      // Clear stale AI evaluation when abstract text changed so next AI ranking reflects the full abstract
+      if(Number.isFinite(p.aiScore)){
+        delete p.aiScore;delete p.zh;delete p.why;delete p.method;delete p.aiCached;delete p.aiModel;
+      }
+      if(p.matchedRules?.length){
+        const matched=p.matchedRules.map(m=>({rule:rules.find(r=>r.id===m.id)||{id:m.id,value:m.label,groups:[]},req:m.req,opt:m.opt}));
+        scoreLocal(p,matched,now);
+      }else{
+        p.needsVerify=p.noAbstract;
+        p.verifyReason=p.noAbstract?"原订阅未提供摘要，仅凭标题命中，待核查":"";
+        computeComposite(p,now);
+      }
+      const wHit=watchByKey.get(Watch.itemKey(p));
+      if(wHit){
+        wHit.abstract=p.abstract;
+        wHit.noAbstract=p.noAbstract;
+        wHit.abstractSource=p.abstractSource;
+        wHit.truncatedAbstract=p.truncatedAbstract;
+        watchDirty=true;
+      }
+    }
+    if(watchDirty)Watch.save(watchData);
+    sortItems(items,now);
+    const remainingMissing=(items||[]).filter(p=>p&&!Watch.stripHTML(p.abstract||"")).length;
+    return {enriched,remainingMissing,warnings:[...warnings]};
   }
   function parseJSONObject(raw){
     const s=String(raw||"");
@@ -641,6 +735,7 @@ const Digest=(()=>{
   return {
     init,hash,parseTerms,topicSignature,cacheKey,clearCache,
     getState,setState,windowRange,computeTier,scoreLocal,sortItems,
-    scan,rankAI,expandTopic,toMarkdown
+    scan,rankAI,expandTopic,toMarkdown,
+    freshnessScore,journalBonus,computeComposite,enrichAbstracts
   };
 })();

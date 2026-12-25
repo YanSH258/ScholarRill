@@ -51,6 +51,14 @@ async function fetch(url,opts){
   if(u.hostname==="api.openalex.org"){
     const filter=u.searchParams.get("filter")||"";
     const cursor=u.searchParams.get("cursor")||"*";
+    if(filter.startsWith("doi:")){
+      if(filter.includes("10.1016/j.apsusc.2026.12.777")){
+        const full="This complete abstract recovered from OpenAlex explains hydrothermal synthesis and DFT interfacial bonding of magnesium doped hydroxyapatite coatings in detail.";
+        const inv={};full.split(" ").forEach((w,i)=>{(inv[w] ||= []).push(i);});
+        return Response.json({results:[{doi:"https://doi.org/10.1016/j.apsusc.2026.12.777",abstract_inverted_index:inv}]});
+      }
+      return Response.json({results:[]});
+    }
     if(filter.includes("0024-9297")){
       if(cursor==="*"){
         return Response.json({
@@ -419,4 +427,41 @@ function makeFeedItem({id,key,guid,dateAdded,pubDate="2026-11-15",title,abstract
   console.log("PASS P1 synthetic HAP screening, cross-feed DOI & canonical URL dedup, no-abstract anti-hallucination cap");
   console.log("PASS P1 today vs week arrival windows, 5-day power-off catch-up, newly added feed auto-participation");
   console.log("PASS P1 AI secondary ranking 4-tuple cache, HTTP 429 backoff, breakpoint resume, missing-ISSN fallback & Markdown briefing");
+
+  // =========================================================================
+  // 6. Stemming, Freshness/Journal Composite Score, and Digest.enrichAbstracts
+  // =========================================================================
+  assert.equal(bundle.Smart.stem("properties"),"property");
+  assert.equal(bundle.Smart.stem("processes"),"process");
+  assert.equal(bundle.Smart.stem("alloys"),"alloy");
+  assert.equal(bundle.Smart.satisfies({title:"Surface properties of Mg-HAP interfaces",abstract:"Alloy processes studied."},[{terms:["property"]},{terms:["interface"]},{terms:["alloy"]},{terms:["process"]}]),true);
+
+  const nowTs=new Date(2026,11,25,12,0,0).getTime();
+  const fToday=Digest.freshnessScore({pubDate:"2026-12-25"},nowTs);
+  const fOld=Digest.freshnessScore({pubDate:"2026-11-20"},nowTs);
+  assert.equal(fToday,10);
+  assert.equal(fOld,0);
+  assert.equal(Digest.journalBonus({metrics:{cas:1}}),10);
+  assert.equal(Digest.journalBonus({metrics:{cas:3}}),4);
+  assert(Digest.journalBonus({metrics:{impact:10}})>6);
+  const compSample={localScore:8.5,pubDate:"2026-12-25",metrics:{cas:1},noAbstract:false};
+  assert.equal(Digest.computeComposite(compSample,nowTs),9.0);
+  const compNoAbs={localScore:8.5,aiScore:7.0,pubDate:"2026-12-25",metrics:{cas:1},noAbstract:true};
+  assert.equal(Digest.computeComposite(compNoAbs,nowTs),7.0);
+
+  const truncItem={
+    id:"feed-102-t1",doi:"10.1016/j.apsusc.2026.12.777",
+    title:"Hydrothermal Mg-doped hydroxyapatite coating",
+    abstract:"Hydrothermal synthesis of Mg-doped hydroxyapatite coatings with DFT analysis...",
+    noAbstract:false,truncatedAbstract:true,aiScore:6.5,zh:"旧摘要评估",
+    matchedRules:[{id:wildRule.id,label:wildRule.value,req:["hydroxyapatite","Mg"],opt:["DFT"]}],
+    pubDate:"2026-12-24",arrivedDay:"2026-12-25",arrivedAt:nowTs
+  };
+  const enrichRes=await Digest.enrichAbstracts(win,[truncItem],{rules:[wildRule],now:nowTs});
+  assert.equal(enrichRes.enriched,1);
+  assert.equal(truncItem.truncatedAbstract,false);
+  assert.equal(truncItem.abstractSource,"OpenAlex");
+  assert.equal(truncItem.aiScore,undefined,"补全摘要后应清除旧 AI 分数以便按新摘要重评");
+  assert(Number.isFinite(truncItem.finalScore));
+  console.log("PASS stemming, freshness/journal composite score, and Digest.enrichAbstracts");
 })().catch(e=>{console.error(e);process.exitCode=1;});

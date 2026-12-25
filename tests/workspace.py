@@ -46,6 +46,12 @@ def mock(route):
     if 'api.openalex.org/' in u:
         if '/works/W123' in u: return route.fulfill(json=W123,headers=CORS)
         if '/works/W99' in u: return route.fulfill(json=W99,headers=CORS)
+        if 'filter=doi%3A' in u or 'filter=doi:' in u:
+            full='This complete abstract recovered from OpenAlex describes magnesium doped hydroxyapatite coatings and first-principles DFT binding energy calculations in detail.'
+            inv={}
+            for i,w in enumerate(full.split(' ')):
+                inv.setdefault(w,[]).append(i)
+            return route.fulfill(json={'results':[{'doi':'https://doi.org/10.1111/hap-noabs','abstract_inverted_index':inv}]},headers=CORS)
         if 'filter=' in u and 'search=' not in u: return route.fulfill(json={'results':[W99],'meta':{'count':1}},headers=CORS)
         return route.fulfill(json={'results':[W123],'meta':{'count':1}},headers=CORS)
     if 'export.arxiv.org' in u:
@@ -155,6 +161,7 @@ with sync_playwright() as p:
     button('保存规则').click()
     button('立即同步全部').click()
     ui.get_by_text('订阅 · Synthetic Feed',exact=False).wait_for()
+    assert 'Magnesium doping' in ui.locator('article').first.inner_text()
     # ---- P0.2 rule in-place edit (rename, weekly weekday, optional terms) & seed/kind consistency
     ui.get_by_role('button',name='编辑',exact=True).click()
     field('追踪内容').fill('Mg-HAP 订阅精选')
@@ -194,6 +201,9 @@ with sync_playwright() as p:
     ui.get_by_text('AI 二次排序完成',exact=False).wait_for()
     ui.get_by_text('AI 9.4',exact=True).wait_for()
     ui.get_by_text('AI 7',exact=True).wait_for()
+    button('补全缺失/截断摘要').click()
+    ui.get_by_text('已补全 1 篇摘要',exact=False).wait_for()
+    ui.get_by_text('摘要补全 · OpenAlex',exact=False).wait_for()
     ui.locator('article').first.get_by_role('button',name='稍后读',exact=True).click()
     field('按重要性过滤').select_option('later')
     assert ui.locator('article').count()==1

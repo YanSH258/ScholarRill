@@ -102,4 +102,4 @@ python -B tests/zotero_qa.py --explore
 
 1. **开发先对齐方案**：涉及新增模块、跨 3 个以上文件修改或调整持久化数据结构前，先输出简明方案与涉及文件清单，用户确认后再动手。
 2. **Commit 规范**：使用清晰的中文或 Conventional Commits 前缀（如 `feat(digest): 新增原生订阅每日精选与每周简报`、`fix(reader): 修复切换标签页时手动折叠状态丢失`），一次 Commit 聚焦一个完整逻辑单元。
-3. **外部项目参考原则**：参考第三方项目（如 `Daily_Paper_Digest`、`llm-for-zotero`、`PaperNexus`）时，仅学习交互与工作流设计，100% 独立编写源码并在 `README.md` 致谢/参考小节说明，严禁直接复制受 AGPL/GPL 或未授权约束的代码片段。
+3. **外部项目参考原则**：`Daily_Paper_Digest` 与 `PaperNexus` 为作者自有项目，可直接复用其代码与工作流设计；参考第三方开源项目（如 `llm-for-zotero`）时，仅学习交互与工作流设计并在 `README.md` 致谢/参考小节说明，严禁直接复制受 AGPL/GPL 或未授权约束的代码片段。

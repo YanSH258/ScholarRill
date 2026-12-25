@@ -1,9 +1,26 @@
 const Smart=(()=>{
   const list=(a,n)=>Array.isArray(a)?[...new Set(a.filter(v=>typeof v==="string").map(v=>v.trim()).filter(v=>v&&v.length<=128))].slice(0,n):[];
   const norm=s=>" "+String(s||"").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim()+" ";
+  function stem(w){
+    if(w.length>4&&w.endsWith("ies"))return w.slice(0,-3)+"y";
+    if(w.length>4&&/(?:sses|shes|ches|xes|zes)$/.test(w))return w.slice(0,-2);
+    if(w.length>3&&w.endsWith("s")&&!w.endsWith("ss"))return w.slice(0,-1);
+    return w;
+  }
   function match(text,term){
     const x=norm(term).trim();
-    return !!x && (/\p{Script=Han}/u.test(x)?text.includes(x):text.includes(" "+x+" ")||x.length>3&&text.includes(" "+x+"s "));
+    if(!x)return false;
+    if(/\p{Script=Han}/u.test(x))return text.includes(x);
+    if(text.includes(" "+x+" ")||x.length>3&&text.includes(" "+x+"s "))return true;
+    const tWords=x.split(/\s+/).filter(Boolean).map(stem);
+    const sWords=String(text||"").trim().split(/\s+/).filter(Boolean).map(stem);
+    if(!tWords.length||tWords.length>sWords.length)return false;
+    for(let i=0;i<=sWords.length-tWords.length;i++){
+      let ok=true;
+      for(let j=0;j<tWords.length;j++){if(sWords[i+j]!==tWords[j]){ok=false;break;}}
+      if(ok)return true;
+    }
+    return false;
   }
   function parse(raw){
     try{return JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1));}
@@ -129,5 +146,5 @@ const Smart=(()=>{
     const has=t=>match(a,t)||match(b,t);
     return !exclude.some(has)&&groups.every(g=>g.terms.some(has));
   }
-  return {run,satisfies};
+  return {run,satisfies,stem};
 })();
