@@ -17,9 +17,10 @@
 3. **构建产物与 Release 机制**：
    - `dist/`（含 `*.xpi` 与 `update.json`）通过 `.gitignore` 排除，**二进制安装包不提交进 Git 历史**。
    - 正式发版时由 `python build.py` 一并生成 `dist/ScholarRill-<version>.xpi` 与包含真实 `sha256` 校验值的 `dist/update.json`，通过 Git Tag `v<version>` 上传至 **GitHub Releases**，配合 `manifest.json` 的 `update_url`（`https://github.com/YanSH258/ScholarRill/releases/latest/download/update.json`）支持 Zotero 自动检测更新。
-4. **文档维护**：
+4. **文档维护与文案规范**：
    - `README.md` 始终只维护**当前正式版的功能手册、架构说明与安装配置指南**，禁止按小版本号在顶部堆砌流水账。
    - 版本变更记录与验收摘要统一归档至 `CHANGELOG.md`（历史 `tests/acceptance-0.*.txt` 合并归档后不再零散新增）。
+   - **禁止使用内部代号**：在 `README.md`、`CHANGELOG.md`、GitHub Release 说明、Commit 信息及用户界面文案中，**严禁出现 `P0`/`P1`/`P2`、`R1`–`R4`、`S1`–`S6`、`L1`/`L2`、`W1`–`W4` 等内部阶段、优先级或需求编号**；一律改用直白清晰的功能名称（如“稳定性与自动更新”“原生期刊订阅筛选”“AI 文献阅读”），确保日后回看一目了然。
 
 ---
 

@@ -6,10 +6,12 @@
 
 ## [1.0.0] - 2026-12-25
 
-首个正式定版发布（合并 `0.16.0` 候选版全部 P0 修复与 P1 原生订阅精选功能），配置 GitHub Releases 自动更新源（`update.json`）。
+首个正式定版发布（合并 `0.16.0` 候选版的全部稳定性修复、原生期刊订阅精选与摘要增强功能），配置 GitHub Releases 自动更新源（`update.json`）。
 
 ### 新增功能
-- **原生期刊订阅「每日 / 每周精选」（P1）**：新增独立侧栏视图与 `src/digest.js` 引擎，只读筛选 Zotero 原生 `Zotero.Feeds` / `Zotero.FeedItems`（全选时新增订阅自动纳入），缺失期刊按需填 ISSN 走 OpenAlex 补缺。
+- **原生期刊订阅精选与摘要增强**：新增独立侧栏视图与 `src/digest.js` 引擎，只读筛选 Zotero 原生 `Zotero.Feeds` / `Zotero.FeedItems`（全选时新增订阅自动纳入），缺失期刊按需填 ISSN 走 OpenAlex 补缺。
+  - **摘要直接展示与一键补全**：精选视图与追踪收件箱卡片均直接显示摘要预览并标出疑似截断提示；支持按公开 DOI 从 OpenAlex / Europe PMC / Crossref 批量补全缺失或疑似截断的摘要，不覆盖已有完整摘要，补全后自动刷新评分并清除旧 AI 评分待重评。
+  - **英文词干匹配与多维综合评分**：增强词形还原匹配（如 `property` / `properties`、`interface` / `interfaces`、`alloy` / `alloys`、`process` / `processes`）；引入确定性综合分 `0.70 × 相关性 + 0.20 × 新鲜度 + 0.10 × 期刊分区/IF`。
   - 按 UTC `dateAdded` 转本地日历日统计今日 / 本周到达窗口，区分论文发表日期与订阅到达日期。
   - 提供到达、跨源去重、筛掉、入选、缺摘要待核查、库内已有六项漏斗统计，支持按期刊 / 主题规则 / 状态过滤、一键打开原订阅、批量入库预览与导出 Markdown 日报 / 周报。
   - 可选显式 AI 二次排序：支持中文研究方向生成英文必需 / 可选 / 排除词、`[条目键, 摘要哈希, 主题签名, 模型]` 四元组本地缓存、HTTP 429/5xx 指数退避重试与按批断点续跑。无摘要条目强制标记「待核查」且硬封顶 `≤ 7.0` 分，绝不编造摘要；模型失败保留本地筛选结果。
@@ -19,17 +21,17 @@
 
 ### 修复与加固
 - **Zotero 10 无窗口沙箱兼容**：修复 `src/watch.js` 与 `src/digest.js` 裸引用 `AbortController` / `setTimeout` / `clearTimeout` 导致 `bootstrap.js` 在无窗口作用域加载中断的问题，并新增 `Watch.flush()` 消除原子落盘竞态。
-- **追踪收件箱原子存储与规则管理（P0）**：由偏好分片升级为先备份（`scholarrill-watch-v1.backup.json`）、再迁移并校验条数的原子 JSON 文件（`scholarrill-watch-v2.json`），写失败显式提示并保留旧文件；内存 `Map` 索引去重与分页渲染；支持稳定 `rule.id` 重命名同步显示、规则就地编辑（含每周指定星期与不漂移的 `scheduledAt` 周期锚点）及检索计划类型一致性校验。
-- **阅读器回归加固（P0）**：修复手动折叠跨标签页保持、90 秒超时与主动停止区分、截图弹层 `Escape` 取消与防串图，修复 `reader.js` 失效 CSS 变量 `var(--line)`。
+- **追踪收件箱原子存储与规则管理**：由偏好分片升级为先备份（`scholarrill-watch-v1.backup.json`）、再迁移并校验条数的原子 JSON 文件（`scholarrill-watch-v2.json`），写失败显式提示并保留旧文件；内存 `Map` 索引去重与分页渲染；支持稳定 `rule.id` 重命名同步显示、规则就地编辑（含每周指定星期与不漂移的 `scheduledAt` 周期锚点）及检索计划类型一致性校验。
+- **阅读器体验与稳定性加固**：修复手动折叠跨标签页保持、90 秒超时与主动停止区分、截图弹层 `Escape` 取消与防串图，修复 `reader.js` 失效 CSS 变量 `var(--line)`。
 - **DOI 与跨源去重**：提取 DOI 前剥离链接查询串与锚点，支持 DOI / 规范 URL（去除追踪参数）/ GUID / OpenAlex ID / 规范化标题多级去重并合并多来源。
 - **可访问性与侧栏角标**：未读数角标标记 `aria-hidden="true"`，避免干扰按钮名称匹配。
 
 ### 1.0.0 验收摘要
-- **构建产物**：`dist/ScholarRill-1.0.0.xpi`（SHA-256：`6b326a01c093b600afecf51b55c897c1ad7da54bc1679867f69e814b08bb3241`）及 `dist/update.json`。
-- **离线静态与模拟回归**：`build.py`、`undef.py`、16 组 Node 逻辑测试（含合成 HAP 样本 `tests/digest.js`）、Playwright `tests/ui.py` 与 `tests/workspace.py` 均通过（退出码 0，无浏览器报错）。
+- **构建产物**：`dist/ScholarRill-1.0.0.xpi`（SHA-256：`47d0b84f42b1b34260f5dc6a414bc1a2fcd0d53f796d930c4eee34706d003334`）及 `dist/update.json`。
+- **离线静态与模拟回归**：`build.py`、`undef.py`、16 组 Node 逻辑测试（含截断摘要补全、词干匹配、新鲜度/期刊综合分及合成 HAP 样本）、Playwright `tests/ui.py` 与 `tests/workspace.py` 均通过（退出码 0，无浏览器报错）。
 - **独立 Zotero 10.0.11 真机验收**（全新临时配置与 `-no-remote`，本地模拟 HTTP 服务）：
-  - `tests/zotero_qa.py`（`ScholarRill-QA-mkm4l5s8`）：19 项 `PASS` 全部通过（含 PDF 导图与 SVG 导出、流式问答与临时原文高亮、自动图文/原件/图表页/局部截图、Alt 追加选段、多 PDF 标签并行问答与草稿保留、双原生 Feed HAP 精选与 AI 二次评分防幻觉封顶、`FeedItem.isRead` 未被修改、`scholarrill-watch-v2.json` 与 `scholarrill-digest-cache.json` 落盘、手动折叠跨标签保持、截图 `Escape` 取消），跨进程重启恢复 `PASS`。
-  - `tests/zotero_qa.py --explore`（`ScholarRill-QA-ks30k146`）：首轮 7 项 `PASS`、重启恢复 5 项 `PASS`（自适应补搜、证据回跳、对比矩阵、版本持久化、工作台生命周期清理、旧页防提交）。
+  - `tests/zotero_qa.py`（`ScholarRill-QA-8okzcx0r`）：19 项 `PASS` 全部通过（含 PDF 导图与 SVG 导出、流式问答与临时原文高亮、自动图文/原件/图表页/局部截图、Alt 追加选段、多 PDF 标签并行问答与草稿保留、双原生 Feed HAP 精选与 AI 二次评分防幻觉封顶、`FeedItem.isRead` 未被修改、`scholarrill-watch-v2.json` 与 `scholarrill-digest-cache.json` 落盘、手动折叠跨标签保持、截图 `Escape` 取消），跨进程重启恢复 `PASS`。
+  - `tests/zotero_qa.py --explore`（`ScholarRill-QA-4dcaqren`）：首轮 7 项 `PASS`、重启恢复 5 项 `PASS`（自适应补搜、证据回跳、对比矩阵、版本持久化、工作台生命周期清理、旧页防提交）。
 - **未验证范围**：尚未覆盖主 Zotero 配置（保留 `0.15.1` 供用户自行升级），未调用真实付费模型网关，未进行真实多日跨天挂钟运行观察；高 DPI 外接屏真实鼠标框选拖拽待人工体验。
 
 ---
